@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# PyInstaller
+*.manifest
+*.spec
+
+# 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# 编辑器 / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.trae/
+.zcode/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 游戏运行时产物
+*.log
+smoke_*.txt
+
+# smoke 测试截图帧
+shots/
+shots2/
+*.png
