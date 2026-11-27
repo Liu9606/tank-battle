@@ -15,14 +15,31 @@ from hud import HudMixin
 
 
 class RenderMixin(HudMixin):
+    def _shake_offset(self):
+        """震屏偏移：正弦主振荡 + 少量噪声，按 shake 强度线性放大。
+
+        原来是每帧 random.uniform 重掷，等于白噪声抖动 —— 看上去像画面在"卡"，
+        而不是"被震到"。改成正弦决定节奏、噪声只添一点毛刺，方向连续可读。
+        幅度由 self.shake（1.0 → 0）控制，衰减在 tank.py 的 _tick_clock 里做。
+        """
+        if self.shake <= 0:
+            return 0, 0
+        amp = self.shake * SHAKE_AMP
+        t = getattr(self, "_t_now", 0.0) * SHAKE_OSC_SPEED
+        # 两个轴不同频率，避免出现斜向直线的机械感
+        sx = math.sin(t) + math.sin(t * 1.7 + 1.3) * 0.5
+        sy = math.sin(t * 1.3 + 0.7) + math.sin(t * 0.9) * 0.5
+        sx = sx / 1.5 + random.uniform(-SHAKE_NOISE, SHAKE_NOISE)
+        sy = sy / 1.5 + random.uniform(-SHAKE_NOISE, SHAKE_NOISE)
+        return int(sx * amp), int(sy * amp)
+
     def draw(self):
         s = self.screen
         s.fill(C_BG)
         ox, oy = PAD, PAD
-        if self.shake > 0:
-            amp = self.shake * 5
-            ox += int(random.uniform(-amp, amp))
-            oy += int(random.uniform(-amp, amp))
+        dx, dy = self._shake_offset()
+        ox += dx
+        oy += dy
 
         # 场地
         s.blit(self.bg_cache, (ox, oy))

@@ -173,6 +173,15 @@ COMBO_WINDOW = 3.0                # 连杀有效时间窗口
 COMBO_STEP = 0.2                  # 每多一杀增加的倍率
 COMBO_CAP = 2.0                   # 倍率上限（1.0 + 1.0）
 
+# --- 打击反馈与手感 ---
+OVER_DELAY_BASE = 0.55            # 基地被毁后等爆炸播完再弹结算
+OVER_DELAY_DEATH = 0.40           # 命用完时等最后的爆炸播完
+SHAKE_AMP = 9.0                   # 震屏最大像素偏移（shake == 1.0 时）
+SHAKE_OSC_SPEED = 22.0            # 震屏正弦振荡速度
+SHAKE_NOISE = 0.35                # 叠加的随机噪声比例（纯正弦太机械）
+SHAKE_DECAY = 2.4                 # 每秒衰减的强度（指数衰减用）
+INPUT_BUFFER = 0.12               # 转向 / 开火输入缓冲窗口（秒）
+
 # --- 兵种属性表 ---
 # 新增兵种只要在这三张表里加一行，实体层不必改代码
 TANK_HP = {"normal": 1, "fast": 1, "heavy": 3, "sniper": 1, "bomber": 2,

@@ -43,9 +43,17 @@ def load_font(size, bold=False):
 class Sfx:
     """程序合成音效；无声卡/无 numpy 时静默降级。"""
 
+    # mixer 默认只有 8 个同时发声通道，中后期同屏爆炸一起响会被静默丢弃。
+    # 开到 16 个，并给爆炸 / Boss 保留 2 个专用通道，保证最响的那两下永远有位置。
+    CHANNELS = 16
+    RESERVED = 2
+    LOUD = ("boom", "die")
+
     def __init__(self):
         self.ok = False
         self.lib = {}
+        self.loud_ch = []
+        self._loud_i = 0
         try:
             import numpy as np
             self.np = np
@@ -56,9 +64,23 @@ class Sfx:
             self.lib["die"] = self._sweep(520, 90, 0.45, 0.30)
             self.lib["tick"] = self._tone(1320, 0.04, "square", 0.12)
             self.lib["clear"] = self._sweep(400, 1200, 0.40, 0.22)
+            self.lib["combo"] = [self._tone(320 * 2 ** (i / 12.0), 0.06, "square", 0.16)
+                                 for i in range(13)]
+            self._setup_channels()
             self.ok = True
         except Exception:
             self.ok = False
+
+    def _setup_channels(self):
+        """扩通道 + 留出专用通道；mixer 没起来时静默跳过。"""
+        try:
+            if not pygame.mixer.get_init():
+                return
+            pygame.mixer.set_num_channels(self.CHANNELS)
+            pygame.mixer.set_reserved(self.RESERVED)
+            self.loud_ch = [pygame.mixer.Channel(i) for i in range(self.RESERVED)]
+        except Exception:
+            self.loud_ch = []
 
     def _mk(self, mono, vol):
         np = self.np
@@ -102,11 +124,31 @@ class Sfx:
         if not self.ok:
             return
         s = self.lib.get(name)
-        if s:
-            try:
+        if not s:
+            return
+        try:
+            if name in self.LOUD and self.loud_ch:
+                # 爆炸走专用通道，轮转使用，避免同帧两下发不出来
+                ch = self.loud_ch[self._loud_i % len(self.loud_ch)]
+                self._loud_i += 1
+                ch.play(s)
+            else:
                 s.play()
-            except Exception:
-                pass
+        except Exception:
+            pass
+
+    def play_combo(self, n):
+        """连杀音高：每级 +1 半音，封顶 +12。预生成 Sound，不在运行时变频。"""
+        if not self.ok:
+            return
+        try:
+            ladder = self.lib.get("combo")
+            if not ladder:
+                return
+            s = ladder[max(0, min(len(ladder) - 1, int(n)))]
+            s.play()
+        except Exception:
+            pass
 
 
 def resource_path(name):

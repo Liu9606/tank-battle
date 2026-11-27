@@ -26,9 +26,61 @@ import math
 import os
 import random
 import sys
+import time
+import traceback
 from collections import deque
 
-import pygame
+
+# ----------------------------------------------------------------------------
+# 崩溃兜底（必须在 import pygame 之前）
+#
+# `--windowed` 打包后 sys.stdout / sys.stderr 是 None，任何 print 或未捕获异常
+# 都会静默消失，双击闪退时用户看不到任何信息。这里先接住三个流，
+# 再把未捕获异常写进 %LOCALAPPDATA%\坦克大战\crash.log。
+# ----------------------------------------------------------------------------
+def _crash_log_path():
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    d = os.path.join(base, "坦克大战")
+    try:
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, "crash.log")
+    except Exception:
+        return None
+
+
+def _install_crash_guard():
+    """把崩溃信息落到磁盘；返回写成功的路径或 None。"""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except Exception:
+                pass
+
+    def hook(exc_type, exc, tb):
+        path = _crash_log_path()
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        head = "%s  坦克大战崩溃\nPython %s\n\n" % (
+            time.strftime("%Y-%m-%d %H:%M:%S"), sys.version)
+        if path:
+            try:
+                with open(path, "a", encoding="utf-8") as fp:
+                    fp.write(head + text + "\n" + "-" * 60 + "\n")
+            except Exception:
+                pass
+        # 控制台还在的话照样打出来，方便源码模式下调试
+        try:
+            sys.__stderr__.write(head + text)
+        except Exception:
+            pass
+
+    sys.excepthook = hook
+    return _crash_log_path()
+
+
+CRASH_LOG = _install_crash_guard()
+
+import pygame  # noqa: E402
 
 from config import *          # noqa: F401,F403  常量
 from levels import LEVELS, CH2TILE, ENEMY_SPAWNS, PLAYER_SPAWN, BASE_CELL, cell_xy
@@ -43,7 +95,8 @@ from spawner import SpawnMixin
 from combat import CombatMixin
 
 try:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
@@ -121,6 +174,12 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.particles = []
         self.floaters = []
         self.powerups = []
+        # 结算排队：非 None 时 [reason, 剩余秒数]，计时到 0 才真正 game_over
+        self._over_pending = None
+        # 输入缓冲：[方向名 或 None, 剩余秒数] / 开火缓冲剩余秒数
+        self._buf_dir = None
+        self._buf_dir_t = 0.0
+        self._buf_fire_t = 0.0
         self.pending_spawns = ENEMY_BASE + idx * ENEMY_PER_LEVEL
         # 每 BOSS_LEVEL_STEP 关一场 Boss 战（第 5/10/15… 关），杂兵数量减半
         self.boss_level = (idx + 1) % BOSS_LEVEL_STEP == 0
@@ -205,7 +264,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self._t_now = self._t_now + dt if hasattr(self, "_t_now") else dt
         if self.msg_timer > 0:
             self.msg_timer -= dt
-        self.shake = max(0.0, self.shake - dt * 6)
+        # 震屏用指数衰减而不是线性：线性在末尾会突然停住，指数是"慢慢静下来"
+        if self.shake > 0:
+            self.shake = max(0.0, self.shake - self.shake * SHAKE_DECAY * dt - 0.02 * dt)
 
     def _tick_levelclear(self, dt, k):
         """过关界面：只跑粒子与倒计时，到点进下一关。"""
@@ -217,28 +278,55 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             self.state = "playing"
 
     def _tick_player(self, dt, k):
-        """读键盘驱动玩家坦克。TANK_AUTO 时不走这里，由 _smoke_input 直接写方向。"""
+        """读键盘驱动玩家坦克。TANK_AUTO 时不走这里，由 _smoke_input 直接写方向。
+
+        输入缓冲（coyote-time 思路）：按键只在按下的那一帧被读到，
+        但玩家经常在格子边界前 1~2 帧才按方向，那一帧 move() 被墙挡住，
+        手感上就是「按了没反应」。这里把最近 INPUT_BUFFER 秒内按过的方向记住，
+        下一帧接着用，等坦克挪到能转的位置时立刻生效。
+        """
         p = self.player
         if p is None or not p.alive:
             return
         keys = pygame.key.get_pressed()
-        move_dir = None
+        pressed = None
         if keys[pygame.K_UP] or keys[pygame.K_w]:
-            move_dir = "up"
+            pressed = "up"
         elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
-            move_dir = "down"
+            pressed = "down"
         elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
-            move_dir = "left"
+            pressed = "left"
         elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
-            move_dir = "right"
+            pressed = "right"
+
+        if pressed:
+            self._buf_dir = pressed
+            self._buf_dir_t = INPUT_BUFFER
+            move_dir = pressed
+        elif self._buf_dir_t > 0:
+            self._buf_dir_t -= dt
+            move_dir = self._buf_dir
+        else:
+            self._buf_dir = None
+            move_dir = None
+
         if move_dir:
             self.set_dir(p, move_dir)
             self.move(p, k)
         else:
             # 没有方向输入时，冰面上会继续滑一段（slide 由 move() 点燃）
             self._slide_step(p, dt)
-        if keys[pygame.K_SPACE] or keys[pygame.K_j] or keys[pygame.K_k]:
+
+        want_fire = keys[pygame.K_SPACE] or keys[pygame.K_j] or keys[pygame.K_k]
+        if want_fire:
+            # 冷却还没结束就先记下，冷却一结束立刻打出去，不用玩家再点一次
+            self._buf_fire_t = INPUT_BUFFER
+        elif self._buf_fire_t > 0:
+            self._buf_fire_t -= dt
+        if want_fire or self._buf_fire_t > 0:
             self.fire(p)
+            if p.cool > 0 and want_fire:
+                self._buf_fire_t = INPUT_BUFFER
 
     def _tick_tank_timers(self, dt):
         """每辆车的冷却 / 护盾 / 受击闪白 / 加速时限。"""
@@ -341,10 +429,16 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 if self.lives > 0:
                     self.spawn_player()
                 else:
-                    self.game_over("坦克全部损失")
+                    self._request_game_over("坦克全部损失", OVER_DELAY_DEATH)
 
         # 清理
         self.tanks = [t for t in self.tanks if t.alive or t.kind == "player"]
+
+        # 结算排队：基地被毁 / 命用完时先让爆炸播完，这期间不再判过关
+        self._tick_over_pending(dt)
+        if self._over_pending is not None:
+            self.level_done_timer = 0.0
+            return
 
         # 过关判定
         if self.pending_spawns <= 0 and alive_enemies == 0 and self.state == "playing":
@@ -389,7 +483,28 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.boom(cx, cy, 40, big=True, color=(255, 120, 60))
         self.shake = 1.0
         self.sfx.play("die")
-        self.game_over("基地被摧毁")
+        # 不立刻弹结算：先让爆炸粒子播完，否则最响的那一下被结算面板盖住
+        self._request_game_over("基地被摧毁", OVER_DELAY_BASE)
+
+    def _request_game_over(self, reason, delay):
+        """把结算推迟 delay 秒，让爆炸/震屏播完再切状态。
+
+        期间仍处于 playing，粒子与震屏继续走；重复请求只认第一次，
+        否则玩家已死那条分支每帧都会重新排队。
+        """
+        if self.state == "gameover" or self._over_pending is not None:
+            return
+        self._over_pending = [reason, delay]
+
+    def _tick_over_pending(self, dt):
+        """结算排队计时；到点才真正 game_over。"""
+        if self._over_pending is None:
+            return
+        self._over_pending[1] -= dt
+        if self._over_pending[1] <= 0:
+            reason = self._over_pending[0]
+            self._over_pending = None
+            self.game_over(reason)
 
     def game_over(self, reason=""):
         if self.state == "gameover":
@@ -478,9 +593,14 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
 def main():
     if os.environ.get("SDL_VIDEODRIVER") != "dummy":
         os.environ.setdefault("SDL_VIDEO_CENTERED", "1")
-    pygame.init()
+    # pre_init 必须在 pygame.init() 之前，否则不起作用（旧代码写在 init 之后，
+    # 缓冲一直是默认值 4096，爆炸音会有可感的延迟）。
     try:
         pygame.mixer.pre_init(22050, -16, 2, 512)
+    except Exception:
+        pass
+    pygame.init()
+    try:
         pygame.mixer.init()
     except Exception:
         pass

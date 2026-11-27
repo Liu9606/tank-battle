@@ -136,6 +136,8 @@ class CombatMixin:
             self.add_float(t.cx, t.cy - 6, "+%d" % gain)
             if self.combo >= 2:
                 self.add_float(t.cx, t.cy - 24, "COMBO x%d" % self.combo, (255, 220, 120))
+                # 连杀音高：每多一杀升半音，封顶 +12（超出会尖得刺耳）
+                self.sfx.play_combo(self.combo - 2)
             if t.kind == "boss":
                 self.boss_killed += 1
                 self.boom(t.cx, t.cy, 60, big=True, color=(255, 120, 160))
