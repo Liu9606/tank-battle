@@ -67,5 +67,17 @@ exe_err.txt
 final_out.txt
 final_err.txt
 
-# 调试脚本
+# 调试脚本（临时）
 check_window.py
+check_fix_*.png
+live_*.png
+ctl_*.png
+play_*.png
+auto_*.png
+demo_*.png
+fix_*.png
+run2_*.png
+run3_*.png
+shots_fix/
+shots_fix2/
+shots_v3/
