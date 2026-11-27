@@ -1,0 +1,265 @@
+# -*- coding: utf-8 -*-
+"""AI 层：寻路、目标选择、特殊兵种（狙击 / 自爆 / Boss）行为。
+
+全部以 Mixin 形式挂到 Game 上，直接读写 Game 状态，保证行为与拆分前一致。
+"""
+import math
+import random
+from collections import deque
+
+import pygame
+
+from config import *          # noqa: F401,F403
+from levels import BASE_CELL, cell_xy
+from entities import _rect_ahead, Tank, Bullet
+
+
+class AIMixin:
+    def pick_dir(self, t):
+        """BFS 寻路：按真实可通行性（砖块是硬阻挡）算最短路径。
+        砖墙挡路时由调用方用 _brick_ahead 开炮打通。"""
+        if t.path:
+            cc = int(t.cx) // TILE
+            rr = int(t.cy) // TILE
+            while t.path and (cc, rr) == t.path[0]:
+                t.path.pop(0)
+            if t.path:
+                nxt = t.path[0]
+                dc = nxt[0] - cc
+                dr = nxt[1] - rr
+                want = "right" if dc > 0 else "left" if dc < 0 else "down" if dr > 0 else "up"
+                if self.can_move(t, want, 4):
+                    return want
+                t.path = []
+
+        t.path = self._bfs_path(t)
+        if t.path:
+            nxt = t.path[0]
+            cc = int(t.cx) // TILE
+            rr = int(t.cy) // TILE
+            dc = nxt[0] - cc
+            dr = nxt[1] - rr
+            want = "right" if dc > 0 else "left" if dc < 0 else "down" if dr > 0 else "up"
+            if self.can_move(t, want, 4):
+                return want
+
+        # 无路可走：朝目标轴硬推（前方砖墙会由 _brick_ahead 开路）
+        # 注意必须同时排除「被别的坦克堵住」的方向，否则两车对顶会永久互顶
+        tx, ty = self._target_pos(t)
+        opts = []
+        if abs(tx - t.cx) > 6:
+            opts.append("right" if tx > t.cx else "left")
+        if abs(ty - t.cy) > 6:
+            opts.append("down" if ty > t.cy else "up")
+        random.shuffle(opts)
+        for d in opts:
+            if not self.is_blocked(_rect_ahead(t, d, 6)) and self.tank_blocking(t, d) is None:
+                return d
+        cand = ["up", "down", "left", "right"]
+        random.shuffle(cand)
+        for d in cand:
+            if self.can_move(t, d, 4):
+                return d
+        # 全被围死：保持原方向，靠开炮开路（真卡住由调用方的 _unstick 兜底）
+        return t.dir
+
+    def _brick_ahead(self, t, dist=TILE + 8):
+        """正前方是否有砖块（有就值得开炮打通）"""
+        r = _rect_ahead(t, t.dir, dist)
+        cc = int(r.centerx) // TILE
+        rr = int(r.centery) // TILE
+        if not (0 <= cc < COLS and 0 <= rr < ROWS):
+            return False
+        return self.grid[rr][cc] == BRICK
+
+    def _target_pos(self, t):
+        """按权重选当前追击目标（玩家优先，关卡越高越倾向基地）。
+        目标缓存 1.2 秒，避免每次 BFS 重算时目标乱跳导致路径抖动。"""
+        now = getattr(self, "_t_now", 0.0)
+        if getattr(t, "tg", None) is not None and now < getattr(t, "tg_until", 0):
+            return t.tg
+        targets = []
+        if self.player is not None and self.player.alive:
+            targets.append((self.player.cx, self.player.cy, 0.78))
+        bx, by = BASE_CELL
+        bcx = bx * TILE + TILE / 2
+        bcy = by * TILE + TILE / 2
+        # 会寻路以后敌人真的能摸到基地了，前期权重必须压低，否则第 1-2 关就崩
+        base_w = 0.06 + self.level * 0.055
+        targets.append((bcx, bcy, min(0.40, base_w)))
+
+        roll = random.random()
+        acc = 0.0
+        pick = targets[-1]
+        for g in targets:
+            acc += g[2]
+            if roll <= acc:
+                pick = g
+                break
+        t.tg = (pick[0], pick[1])
+        t.tg_until = now + 1.2
+        return t.tg
+
+    def _bfs_to(self, start, goal):
+        """通用格子 BFS，返回从 start 到 goal 的格子路径（含 goal，不含 start）。"""
+        if start == goal:
+            return []
+        self.bfs_calls += 1
+        prev = {start: None}
+        q = deque([start])
+        while q:
+            cur = q.popleft()
+            if cur == goal:
+                break
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nc, nr = cur[0] + dc, cur[1] + dr
+                if not (0 <= nc < COLS and 0 <= nr < ROWS):
+                    continue
+                if (nc, nr) in prev:
+                    continue
+                if self.grid[nr][nc] in HARD:
+                    continue
+                prev[(nc, nr)] = cur
+                q.append((nc, nr))
+
+        if goal not in prev:
+            return []
+        path = []
+        cur = goal
+        while cur is not None and cur != start:
+            path.append(cur)
+            cur = prev[cur]
+        path.reverse()
+        return path
+
+    def _bfs_path(self, t):
+        """从坦克所在格 BFS 到目标格。砖块是可打穿的，按 HARD 判定会绕远，
+        所以这里用两段式：先按 HARD(钢/基地) 找路，找不到再退化。
+        这样敌人既有寻路能力，又不会因为砖墙逻辑死锁。"""
+        tx, ty = self._target_pos(t)
+        goal = (min(COLS - 1, max(0, int(tx) // TILE)),
+                min(ROWS - 1, max(0, int(ty) // TILE)))
+        start = (min(COLS - 1, max(0, int(t.cx) // TILE)),
+                 min(ROWS - 1, max(0, int(t.cy) // TILE)))
+        return self._bfs_to(start, goal)
+
+    def _aims_at_target(self, t):
+        """粗判开火是否有意义：正前方通路上没有自家子弹、且大致对得上目标轴"""
+        dx, dy = DIRV[t.dir]
+        for b in self.bullets:
+            if b.owner != "enemy":
+                continue
+            # 同方向且在自己前方 40px 内，别叠射
+            if b.dir == t.dir:
+                if dx and (b.x - t.cx) * dx > 0 and abs(b.x - t.cx) < 44 and abs(b.y - t.cy) < 10:
+                    return False
+                if dy and (b.y - t.cy) * dy > 0 and abs(b.y - t.cy) < 44 and abs(b.x - t.cx) < 10:
+                    return False
+        # 对目标轴：玩家存活就瞄玩家，否则瞄基地
+        if self.player is not None and self.player.alive:
+            tx, ty = self.player.cx, self.player.cy
+        else:
+            bx, by = BASE_CELL
+            tx, ty = bx * TILE + TILE / 2, by * TILE + TILE / 2
+        if dx:
+            return abs(ty - t.cy) < TILE * 0.9
+        return abs(tx - t.cx) < TILE * 0.9
+
+    def _sniper_fire(self, t, dt):
+        """狙击兵：先蓄力（炮管发紫光作预警），蓄满才射高速细弹。
+        蓄力一旦点着就锁定，不再要求持续对轴——否则敌人在移动，
+        「对轴」这个条件几乎永远满足不了整 1 秒，蓄力会一直被衰减打断，
+        结果狙击手一发都打不出来（实测 sniper_shots=0）。"""
+        if t.charge > 0:
+            t.charge += dt
+            if t.charge >= 0.55:
+                t.charge = 0.0
+                t.cool = t.cool_max
+                dx, dy = DIRV[t.dir]
+                bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+                by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
+                self.bullets.append(
+                    Bullet(bx + dx * 3, by + dy * 3, t.dir, "enemy",
+                           speed=12.0, power=1, kind="s"))
+                self.sniper_shots += 1
+            return
+        # 未蓄力：对得上轴才开始点引信
+        if self._aims_at_target(t) or random.random() < 0.02 * dt * 60:
+            t.charge = 0.0001
+
+    def _bomber_tick(self, t, dt):
+        """自爆兵：贴近玩家（或基地）后点燃引信，倒计时结束范围爆炸。
+        引信一旦点着就不可逆，被击毁会提前引爆——所以它也是「别靠太近」的威胁。"""
+        p = self.player
+        pcx, pcy = p.cx, p.cy
+        d = math.hypot(t.cx - pcx, t.cy - pcy)
+        near_base = abs(t.cx - (BASE_CELL[0] * TILE + 16)) < TILE * 2 and t.cy > PH * 0.6
+        if t.fuse <= 0 and (d < 72 or near_base):
+            t.fuse = 1.1
+            self.sfx.play("tick")
+        if t.fuse > 0:
+            t.fuse -= dt
+            if t.fuse <= 0:
+                self._bomber_explode(t)
+
+    def _bomber_explode(self, t):
+        """自爆兵爆炸：半径 58px 内玩家掉血（有护盾免疫），砖块被清掉。"""
+        if not t.alive:
+            return
+        t.alive = False
+        cx, cy = t.cx, t.cy
+        self.bomber_expl += 1
+        self.boom(cx, cy, 34, big=True, color=(255, 140, 60))
+        self.shake = 0.7
+        self.sfx.play("boom")
+        for dc, dr in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            cc = int(cx) // TILE + dc
+            rr = int(cy) // TILE + dr
+            if 0 <= cc < COLS and 0 <= rr < ROWS and self.grid[rr][cc] == BRICK:
+                self.grid[rr][cc] = EMPTY
+        p = self.player
+        if p is not None and p.alive and p.shield <= 0 and math.hypot(p.cx - cx, p.cy - cy) < 58:
+            self.kill_tank(p)
+        else:
+            self.score += 180
+            self.total_kills += 1
+            self.maybe_drop(t)
+
+    def _spawn_boss(self):
+        """Boss 从中央出口进场，血厚（24 血），三阶段：炮击 → 加强炮击 → 狂暴冲撞。"""
+        x, y = cell_xy(6, 0)
+        t = Tank(x, y, "boss", "down")
+        t.shield = 1.0
+        t.phase = 1
+        self.tanks.append(t)
+        self.boss = t
+        self.boom(t.cx, t.cy, 26, big=True, color=(255, 120, 160))
+        self.shake = 0.6
+        self.msg = "BOSS 出现！"
+        self.msg_timer = 1.8
+        self.sfx.play("boom")
+
+    def _boss_tick(self, t, dt):
+        """Boss 阶段随血量推进，攻速与火力层层加码。"""
+        ratio = t.hp / max(1, t.max_hp)
+        phase = 1 if ratio > 0.66 else 2 if ratio > 0.33 else 3
+        if phase != getattr(t, "phase", 1):
+            t.phase = phase
+            t.cool_max = 0.95 / phase
+            self.add_float(t.cx, t.cy - 20, "阶段 %d" % phase, (255, 160, 200))
+            self.shake = max(self.shake, 0.4)
+            if phase == 3:
+                t.speed = t.base_speed * 1.4
+        # 阶段 2 起双发、阶段 3 三发扇形，弹速更快的重弹
+        if t.cool <= 0:
+            dx, dy = DIRV[t.dir]
+            bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+            by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
+            offsets = [0] if phase == 1 else ([-7, 7] if phase == 2 else [-10, 0, 10])
+            for off in offsets:
+                ox = bx + (off if not dx else 0)
+                oy = by + (off if dx else 0)
+                self.bullets.append(
+                    Bullet(ox + dx * 3, oy + dy * 3, t.dir, "enemy",
+                           speed=8.0, power=1, kind="boss"))
+            t.cool = t.cool_max

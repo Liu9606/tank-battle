@@ -414,3 +414,119 @@ assert not game._aims_at_target(sniper), "前置条件：此时不该对得上�
 
 **本轮核心结论**：测试的价值不在"证明代码正确"，而在"证明改动是安全的"。而要做到后者，必须先证明测试自己能抓错——**变异测试是唯一能区分"真保护"和"安慰剂"的手段**。
 
+---
+
+## 十二、第六轮：拆分巨类（机械搬运，行为零变化）
+
+### 12.1 先建标尺，再动手
+
+上一轮把"拆架构"排到了第一位，理由是"现在有了回归网，重构时敢动手了"。但回归网有个盲区：59 条测试覆盖的是**已被理解的行为**，而重构出错的地方往往是**没人测到的角落**——比如某个 `draw_*` 里少画一行、某个 HUD 行高算错 2px，测试全绿但画面已经变形。
+
+所以这轮动手前先补了一把更细的尺子：`baseline.py`。它做三件事：
+
+1. 固定随机种子 + 固定关卡 + 固定帧数，跑 5 个场景（`(101,L0) (202,L2) (303,L4) (404,L8) (505,L9)`，各 900 帧）
+2. **逐帧**把一切可变状态编码成字符串——关卡/分数/生命/出兵余量/连杀/基地/状态/道具数/子弹数，加上每辆坦克的 `kind,x,y,dir,alive,hp,shield`、每颗子弹的 `x,y,dir,alive`、每个道具的 `x,y,kind`、整个 13×13 地图的数字串——最后对整条轨迹做 SHA256
+3. **每 60 帧**额外抓一次屏幕像素做哈希，专门覆盖"只改渲染不改逻辑"的改动
+
+于是判定标准从"59 条测试全绿"变成"逻辑轨迹逐帧一致 + 渲染像素逐帧一致"。这是能证明"行为零变化"的最小充分条件。
+
+### 12.2 建标尺时先踩了两个坑
+
+**坑一：排序键用了 `id()`。** 首跑 `check` 报 `seed404_L8 轨迹不一致`，但代码一行没改。原因是坦克列表按 `sorted(g.tanks, key=id)` 排序，跨进程 `id` 值不固定。改成 `(kind, round(x,2), round(y,2))` 后稳定。
+
+**坑二（更隐蔽）：基线自己会漂。** 八个阶段全部拆完，逻辑哈希五个场景**全部一致**，像素哈希**全部不一致**。看着像是"渲染被改坏了"，实际原因是：`run_scenario` 里 `g = G.Game()` 会 `load_save()` 读 `save.json`，而 HUD 会画"最高 31350"——每跑一局长跑就改写存档，最高分一直在涨，像素哈希自然跟着变。修法是在构造后立刻把 `best / best_level / total_kills / runs` 归零。
+
+这个坑值得单独记一笔：**标尺本身如果依赖被测系统的副作用，它就会把"系统在动"误报成"代码被改坏"**。而且症状极像真问题（逻辑对、画面不对），会让人去翻渲染代码——实际渲染代码一个字都没动。
+
+### 12.3 拆分结果
+
+`tank.py` 2202 → **456 行**，`Game` 的 59 个方法分到 9 个模块：
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `config.py` | 85 | 常量：尺寸 / 地块类型 / 调色板 / 敌人表 / 道具 / 武器 |
+| `levels.py` | 178 | 10 张地图 + 字符映射 + 坐标换算 |
+| `resources.py` | 171 | 字体 / 合成音效 / 存档 / 图标 |
+| `entities.py` | 107 | `Tank` / `Bullet` / `Powerup` |
+| `physics.py` | 172 | 碰撞 / 移动 / 让行 / 卡位救援 / 开火 |
+| `spawner.py` | 120 | 玩家重生 / 敌人选点 / 出口堵塞强清场 |
+| `ai.py` | 252 | BFS / 目标选择 / 狙击 / 自爆 / Boss |
+| `combat.py` | 282 | 命中 / 击杀 / 道具 / 粒子 |
+| `render.py` | 364 | 全部绘制 |
+| `autopilot.py` | 104 | 自检机器人（不参与正式玩法） |
+
+`Game` 改成 `class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, CombatMixin)`，自己只留 `__init__` / `reset_game` / `load_level` / `handle_events` / `update` / `base_destroyed` / `game_over` / `save_progress` / `run` 九个方法。
+
+依赖方向单向，`config.py` 与 `resources.py` 在最底层不认识任何人，`levels.py` 只认 `config`，mixin 之间互不 import。
+
+### 12.4 搬运方式和八个阶段
+
+用一次性脚本 `_split.py`（ast 取节点边界 + `slice_lines` 原样切片 + 去一级缩进 + 写入新文件 + 从原文件删区间），**不改一个字符**，只写 `import`。八个阶段依次搬运：
+
+`consts` → `resources` → `render` → `ai` → `autopilot` → `physics` → `spawn` → `combat`
+
+每阶段结束立刻跑 `baseline.py check` + `pytest`，两个都绿才进下一阶段。八次全绿。
+
+### 12.5 机械搬运的必然产物：十个 NameError
+
+每次搬走一段代码，新模块就少一批名字。这不是设计问题，是搬运的物理规律。全部记录：
+
+| 模块 | 缺什么 | 原因 |
+|---|---|---|
+| `levels.py` | `EMPTY/BRICK/STEEL/GRASS/BASE/WATER/ICE` | `CH2TILE` 用到地块常量 |
+| `render.py` | `LEVELS` | `draw_hud` 里 `len(LEVELS)` 算总关数 |
+| `render.py` | `random` | `draw` 里震屏 `random.uniform` |
+| `ai.py` | `_rect_ahead` | `pick_dir` 探路 |
+| `ai.py` | `math` | `_bomber_tick` 里 `math.hypot` |
+| `ai.py` | `cell_xy` | `_spawn_boss` 定位 `(6,0)` |
+| `ai.py` | `Tank` | `_spawn_boss` 造 Boss 实例 |
+| `spawner.py` | `pygame` | `spawn_enemy` 用 `pygame.Rect` |
+| `combat.py` | `math` | `boom` 里 `math.tau` |
+| `physics.py` | `cell_xy` | `_unstick` 找最近空格心 |
+
+十个全是 import，无语义改动——这也正说明拆分本身没引入逻辑风险。
+
+### 12.6 联动修的两个脚本
+
+- `validate_levels.py`：`LEVELS` 搬到了 `levels.py`，`SRC` 常量必须跟着改，否则正则匹配不到直接 `AttributeError`
+- `mutate_test.py`：从「只改 tank.py」改成「按文件定位」。12 条变异分散到 6 个文件（`config` 2 条、`physics` 2 条、`spawner` 1 条、`ai` 2 条、`entities` 1 条、`combat` 4 条），每条形如 `(说明, 目标文件, 原文, 替换成, -k 表达式)`，锚点找错文件会 SKIP 报出来而不是静默通过
+
+### 12.7 验证数据（全部真跑）
+
+| 检查项 | 结果 |
+|---|---|
+| `baseline.py check` | 5 个场景，逻辑轨迹 + 渲染像素**全部匹配** |
+| `python -m pytest` | **59 passed** |
+| `mutate_test.py` | **12/12 抓到** |
+| `validate_levels.py` | 10 关全 OK，水 10 冰 10 |
+| `diag_stuck.py 2400` | 10 关全 levelclear，卡死 0 / 道具不可达 0 |
+| `diag_spawn.py` | 三场景全过，`spawn_events=201` |
+| `diag_powerup.py 6000` | 掉落坐标全为格心整数 |
+| 无头 24000 帧长跑 | `gameover level=9 score=31350`，兜底三项全 0，`max_combo=12 boss=1 sniper_shots=35 bomber_expl=16` |
+| `run_tests.bat` | `ALL PASSED` |
+| exe 重打包 | 26.41 MB，冒烟 9000 帧 `gameover level=7 score=7980`，兜底三项全 0 |
+| exe 真窗口 | 第 5 关 Boss 战渲染正常（冰面 / 水渠 / Boss 血条 / 连杀 / 剩余敌军） |
+
+exe 冒烟与拆分前对比：拆分前 TANK_LEVEL=5 跑 9000 帧是 `level=6 score=4650`，拆分后是 `level=7 score=7980`。**这不是行为漂移**——`_smoke_input` 是启发式机器人，`random.seed` 没固定时轨迹本来就随机；固定种子的对照在 `baseline.py` 里，那五条才是行为是否变化的判据。
+
+### 12.8 完成度（第六轮）
+
+| 维度 | 权重 | 第五轮 | 本轮 | 评语 |
+|---|---|---|---|---|
+| 核心玩法循环 | 40% | 95% | **95%** | 本轮不改玩法 |
+| 内容深度 | 25% | 78% | **78%** | 同上 |
+| 工程质量 | 25% | 92% | **96%** | 巨类消除、单向依赖、基线标尺三重验证 |
+| 视觉/手感 | 10% | 82% | **82%** | 同上 |
+| **综合** | | 约 89% | **约 91%** | 工程维度是唯一变量 |
+
+没给满分的理由：`render.py` 仍有 364 行、`combat.py` 282 行，里面还是按功能堆方法而非更细的对象；`update()` 仍是 149 行的编排函数，只搬走了被调用的方法，编排逻辑本身还是长函数；没有 CI。
+
+### 12.9 下一步
+
+1. 🔴 **CI**：GitHub Actions 跑 `validate_levels.py` + `pytest` + `baseline.py check`，每次 push 自动验证
+2. 🟡 **拆 `update()`**：149 行的编排函数，可拆成 `_tick_players/_tick_enemies/_tick_spawns/_tick_win` 四个节拍
+3. 🟡 **参数外置**：难度曲线、道具概率、子弹速度提到 `config.py`
+4. 🟢 **第二个 Boss 形态**、冰面惰性滑动（`slide` 字段一直空着）
+
+**本轮核心结论**：拆巨类真正的成本不在搬代码，而在**建一把足以证明"行为没变"的尺子**。59 条 pytest 是必要不充分——它能证明"该测的都还测得过"，只有逐帧逻辑 + 像素双哈希才能证明"没测的地方也没变"。而尺子本身也会骗人（`id()` 排序、存档副作用两次误报），所以尺子也得先被验证。
+

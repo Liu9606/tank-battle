@@ -93,11 +93,23 @@
 
 ```
 tank-battle/
-├── tank.py              游戏全部逻辑（单文件）
+├── tank.py              入口：Game 主状态机 / 事件 / 主循环（约 456 行）
+├── config.py            常量：尺寸 / 地块类型 / 调色板 / 敌人表 / 道具 / 武器
+├── levels.py            10 张关卡地图 + 字符映射 + 格子坐标换算
+├── resources.py         字体加载、程序合成音效、存档读写、窗口图标
+├── entities.py          Tank / Bullet / Powerup 数据类
+├── physics.py           碰撞、移动、对顶让行、卡位救援、开火
+├── spawner.py           玩家重生、敌人出场选点、出口被堵强清场
+├── ai.py                BFS 寻路、目标选择、狙击 / 自爆 / Boss 行为
+├── combat.py            子弹命中、击杀结算、道具掉落、粒子
+├── render.py            全部绘制（HUD / 场地 / 坦克 / 覆盖层）
+├── autopilot.py         TANK_AUTO 自检机器人（不参与正式玩法）
 ├── tank.spec            PyInstaller 打包配置
 ├── build.bat            一键打包脚本
 ├── make_icon.py         程序化生成 icon.ico
 ├── validate_levels.py   关卡地图校验（尺寸/基地/出生点/连通性/水域割裂）
+├── baseline.py          行为基线快照（重构前后逐帧比对逻辑 + 像素哈希）
+├── analyze_structure.py 列出各类/函数起止行与行数（评估拆分工作量）
 ├── tests/test_core.py   pytest 回归测试（59 条）
 ├── mutate_test.py       变异测试（验证回归测试本身有效）
 ├── run_tests.bat        一键跑完校验 + pytest + 变异测试
@@ -115,6 +127,27 @@ tank-battle/
 └── dist/
     └── 坦克大战.exe      最终产物
 ```
+
+## 模块分层
+
+`Game` 由六个 mixin 拼成，`tank.py` 只留状态机与主循环。依赖方向是单向的，下层不认识上层：
+
+```
+tank.py  Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, CombatMixin)
+   │      状态机 / 事件 / update 编排
+   ├── render.py       ← levels, config
+   ├── ai.py           ← entities, levels, config
+   ├── autopilot.py    ←（纯逻辑，靠 self 上的方法）
+   ├── physics.py      ← levels, config
+   ├── spawner.py      ← entities, levels, config
+   └── combat.py       ← entities, levels, config
+                         config.py  ← 无依赖（最底层）
+                         levels.py  ← config
+                         entities.py ← config
+                         resources.py ← 无依赖
+```
+
+拆分过程是纯机械搬运，八个阶段每步都用 `baseline.py check` + 59 条 pytest 双向验证「行为零变化」。只有 `import` 是新写的代码。
 
 ## 从源码运行
 
@@ -204,6 +237,37 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 ```
 
 > 变异测试的价值在于「测试也会骗人」。第一版 `test_sniper_charge_latches_and_fires` 里我把玩家放在狙击兵正下方（同列），于是「对轴」条件天然成立，把引信改回衰减式测试照样过——改法是让玩家挪到别的列，并先断言 `not _aims_at_target()`，变异才被抓到。
+
+## 行为基线（重构用）
+
+改代码结构、但要求「行为绝对不变」时用它。59 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
+
+```powershell
+python baseline.py save     # 改动前存基线
+# ... 动代码 ...
+python baseline.py check    # 不一致直接退出码 1，并指出是逻辑还是像素变了
+```
+
+5 个场景（种子/关卡/帧数）：`(101,L1) (202,L3) (303,L5) (404,L9) (505,L10)`，各 900 帧，含 Boss 关与密林关。每条记录三层指纹：
+
+| 层 | 内容 | 能抓什么 |
+|---|---|---|
+| 逻辑轨迹 | 每帧编码分数/生命/出兵余量/连杀/坦克坐标血量护盾/子弹/道具/整张地图 → SHA256 | 任何玩法行为变化 |
+| 渲染像素 | 每 60 帧抓一次 `screen` 像素 → SHA256 | 只改绘制、不改逻辑的改动 |
+| 统计概要 | score / dropped / bfs / stuck / combo / boss / sniper / bomber | 定位是哪一类量变了 |
+
+输出形如：
+
+```
+seed101_L0     逻辑=30a9cd984eeb 像素=0374a519ba92 score=680 dropped=0 sniper=0 boss=0
+...
+[一致] 5 个场景：逻辑轨迹 + 渲染像素全部匹配
+```
+
+两个已知陷阱（都真的踩过）：
+
+- 坦克排序键不能用 `id()`，跨进程不固定 → 用 `(kind, round(x,2), round(y,2))`
+- 基线会受 `save.json` 影响：`Game()` 构造时读存档，HUD 会画「最高分」→ 跑长跑就改写存档、像素哈希跟着漂。所以 `run_scenario` 里构造后立刻把 `best/best_level/total_kills/runs` 归零
 
 ## 自检（开发用）
 

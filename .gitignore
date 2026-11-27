@@ -69,6 +69,7 @@ final_err.txt
 
 # 调试脚本（临时）
 check_window.py
+*.mutbak
 check_fix_*.png
 live_*.png
 ctl_*.png

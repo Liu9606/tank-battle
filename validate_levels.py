@@ -4,7 +4,7 @@
 import re
 import sys
 
-SRC = "tank.py"
+SRC = "levels.py"
 
 COLS, ROWS = 13, 13
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
