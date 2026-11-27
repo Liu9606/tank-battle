@@ -1,5 +1,5 @@
 # 坦克大战 运行依赖
-# 核心运行时：仅 pygame-ce 与 numpy（json/math/random/sys/collections 为标准库）
+# 核心运行时：需要 pygame-ce 与 numpy（json/math/random/sys/collections 均为标准库）
 pygame-ce>=2.5
 numpy>=1.24
 

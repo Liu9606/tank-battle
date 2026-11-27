@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""关卡地图校验：尺寸、基地、出生点、连通性（砖块可打穿，视为可通行）"""
+"""关卡地图校验：尺寸、基地、出生点、连通性（砖块可打穿，水/钢为硬阻挡）"""
 
 import re
 import sys
@@ -8,9 +8,11 @@ SRC = "tank.py"
 
 COLS, ROWS = 13, 13
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
-SOLID = (BRICK, STEEL, BASE)
-HARD = (STEEL, BASE)          # 不可打穿，连通性硬阻挡
-CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE}
+WATER, ICE = 5, 6
+SOLID = (BRICK, STEEL, BASE, WATER)   # 挡坦克
+HARD = (STEEL, BASE, WATER)           # 不可打穿，连通性硬阻挡
+CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
+           "~": WATER, "=": ICE}
 PLAYER_SPAWN = (3, 12)
 BASE_CELL = (6, 12)
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
@@ -43,6 +45,8 @@ def main():
     levels = parse_levels()
     print("解析到关卡数:", len(levels))
     ok = True
+    total_water = 0
+    total_ice = 0
 
     for i, rows in enumerate(levels, 1):
         problems = []
@@ -65,7 +69,7 @@ def main():
             if grid[r][c] in SOLID:
                 problems.append("%s出生点 (%d,%d) 被占 tile=%d" % (name, c, r, grid[r][c]))
 
-        # 连通性：按"砖块可打穿"判定
+        # 连通性：按"砖块可打穿"判定，水与钢一样是硬阻挡
         area = reachable(grid, PLAYER_SPAWN, ignore_brick=True)
         for k, s in enumerate(ENEMY_SPAWNS):
             if s not in area:
@@ -88,20 +92,30 @@ def main():
         if not free_adj:
             problems.append("玩家出生点四周全被挡住")
 
+        # 水渠不能把地图割裂成死角：统计水格数量，提示设计意图
+        water = sum(1 for row in grid for t in row if t == WATER)
+        ice = sum(1 for row in grid for t in row if t == ICE)
+        total_water += water
+        total_ice += ice
+        if water and len(area) < COLS * ROWS * 0.55:
+            problems.append("水域割裂地图，可达格仅 %d/%d" % (len(area), COLS * ROWS))
+
         counts = {}
         for row in grid:
             for t in row:
                 counts[t] = counts.get(t, 0) + 1
 
         status = "OK" if not problems else "FAIL"
-        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 空=%3d"
+        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 水=%2d 冰=%2d 空=%3d"
               % (i, status, counts.get(BRICK, 0), counts.get(STEEL, 0),
-                 counts.get(GRASS, 0), counts.get(EMPTY, 0)))
+                 counts.get(GRASS, 0), counts.get(WATER, 0), counts.get(ICE, 0),
+                 counts.get(EMPTY, 0)))
         for p in problems:
             print("        - %s" % p)
         if problems:
             ok = False
 
+    print("水格合计 %d，冰格合计 %d" % (total_water, total_ice))
     print("结果:", "全部通过" if ok else "存在问题")
     return 0 if ok else 1
 

@@ -39,7 +39,13 @@ WIN_H = PAD * 2 + PH
 FPS = 60
 
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
-SOLID = (BRICK, STEEL, BASE)
+WATER, ICE = 5, 6
+# 挡坦克的：水也不可越过（子弹能飞过水面）
+SOLID = (BRICK, STEEL, BASE, WATER)
+# 永久硬阻挡：钢块打不穿、基地不能压、水坦克过不去
+HARD = (STEEL, BASE, WATER)
+# 子弹会被挡住的：水不在里面，所以子弹可以飞过河面
+BULLET_BLOCK = (BRICK, STEEL, BASE)
 
 TANK_SIZE = 26
 ALIGN = (TILE - TANK_SIZE) // 2          # 3
@@ -57,6 +63,10 @@ C_STEEL_HI  = (232, 238, 246)
 C_STEEL_LO  = (104, 112, 126)
 C_GRASS     = (46, 120, 52)
 C_GRASS_HI  = (72, 160, 72)
+C_WATER     = (28, 62, 128)
+C_WATER_HI  = (74, 132, 216)
+C_ICE       = (128, 186, 214)
+C_ICE_HI    = (208, 240, 252)
 C_BASE      = (232, 196, 64)
 C_PLAYER    = (220, 208, 76)
 C_PLAYER_2  = (248, 236, 132)
@@ -69,9 +79,15 @@ C_TEXT      = (232, 232, 232)
 C_DIM       = (140, 140, 150)
 C_ACCENT    = (255, 176, 64)
 
-TANK_MAIN = {"player": C_PLAYER, "normal": C_NORMAL, "fast": C_FAST, "heavy": C_HEAVY}
+TANK_MAIN = {"player": C_PLAYER, "normal": C_NORMAL, "fast": C_FAST, "heavy": C_HEAVY,
+             "sniper": (198, 132, 232), "bomber": (255, 132, 52), "boss": (200, 60, 90)}
 TANK_TOP = {"player": C_PLAYER_2, "normal": (226, 232, 240),
-            "fast": (186, 232, 255), "heavy": (255, 160, 140)}
+            "fast": (186, 232, 255), "heavy": (255, 160, 140),
+            "sniper": (236, 208, 255), "bomber": (255, 208, 150),
+            "boss": (255, 168, 190)}
+
+# 敌人种类
+ETYPES = ("normal", "fast", "heavy", "sniper", "bomber")
 
 # 道具
 (P_SHIELD, P_SPEED, P_STAR, P_BOMB, P_LIFE) = ("shield", "speed", "star", "bomb", "life")
@@ -262,30 +278,30 @@ LEVELS = [
         ".....###.....",
         ".....#B#.....",
     ],
-    # 5 草原伏击
+    # 5 草原伏击（含冰面）
     [
         "GGG.......GGG",
         "GGG.##.##.GGG",
         "....##.##....",
-        ".##.......##.",
+        ".##.=====.##.",
         ".##.#####.##.",
         "....#...#....",
         "@@@.#.@.#.@@@",
         "....#...#....",
         ".##.#####.##.",
-        ".##.......##.",
+        ".##.=====.##.",
         "....##.##....",
         "GGG.###.GGG..",
         ".....#B#.....",
     ],
-    # 6 双层堡垒
+    # 6 双层堡垒（右侧有水渠）
     [
         "..@@.....@@..",
         "..@@.....@@..",
         "...#.###.#...",
         "...#.....#...",
         ".####.####...",
-        "....#.#......",
+        "....#.#..~~~.",
         ".##.#.#.##...",
         "....#.#......",
         ".####.####...",
@@ -294,7 +310,7 @@ LEVELS = [
         "....#...#....",
         ".....#B#.....",
     ],
-    # 7 回廊
+    # 7 回廊（含水渠）
     [
         ".............",
         ".#.#.#.#.#.#.",
@@ -302,7 +318,7 @@ LEVELS = [
         ".#.#.#.#.#.#.",
         ".............",
         "###.#####.###",
-        "..#.......#..",
+        "..#..~~~..#..",
         "..#.#####.#..",
         "..#.#...#.#..",
         "..#.#.@.#.#..",
@@ -342,7 +358,7 @@ LEVELS = [
         ".....###.....",
         ".....#B#.....",
     ],
-    # 10 最终要塞
+    # 10 最终要塞（护城河）
     [
         ".............",
         "..@@@@@@@....",
@@ -354,13 +370,14 @@ LEVELS = [
         "..#.#####.#..",
         "..#.......#..",
         "..#########..",
-        "....#...#....",
+        "..~~#...#~~..",
         "GGG.###.GGG..",
         ".....#B#.....",
     ],
 ]
 
-CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE}
+CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
+           "~": WATER, "=": ICE}
 
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
 PLAYER_SPAWN = (3, 12)
@@ -386,15 +403,23 @@ def _rect_ahead(t, direction, dist):
 # 实体
 # ----------------------------------------------------------------------------
 class Tank:
+    # 属性表集中放这里，新增兵种只改这一处
+    HP = {"normal": 1, "fast": 1, "heavy": 3, "sniper": 1, "bomber": 2, "boss": 24}
+    SPEED = {"player": 2.4, "normal": 1.5, "fast": 2.6, "heavy": 1.15,
+             "sniper": 1.25, "bomber": 2.05, "boss": 1.2}
+    COOL = {"player": 0.26, "normal": 1.15, "fast": 1.00, "heavy": 1.35,
+            "sniper": 1.70, "bomber": 99.0, "boss": 0.95}
+
     def __init__(self, x, y, kind, direction="up"):
         self.x = float(x)
         self.y = float(y)
         self.kind = kind
         self.dir = direction
-        self.hp = {"normal": 1, "fast": 1, "heavy": 3}.get(kind, 1)
-        self.speed = {"player": 2.4, "normal": 1.5, "fast": 2.6, "heavy": 1.15}[kind]
+        self.hp = self.HP.get(kind, 1)
+        self.max_hp = self.hp
+        self.speed = self.SPEED[kind]
         self.base_speed = self.speed
-        self.cool_max = {"player": 0.26, "normal": 1.15, "fast": 1.00, "heavy": 1.35}[kind]
+        self.cool_max = self.COOL[kind]
         self.cool = 0.0
         self.alive = True
         self.shield = 0.0
@@ -412,6 +437,11 @@ class Tank:
         self.tg = None
         self.tg_until = 0.0
         self.rescue_cd = 0.0
+        # 狙击手蓄力 / 轰炸兵自爆倒计时 / 冰面滑行
+        self.charge = 0.0
+        self.fuse = 0.0
+        self.slide = 0.0
+        self.slide_dir = direction
 
     @property
     def rect(self):
@@ -427,13 +457,14 @@ class Tank:
 
 
 class Bullet:
-    def __init__(self, x, y, direction, owner, speed=7.2, power=1):
+    def __init__(self, x, y, direction, owner, speed=7.2, power=1, kind="n"):
         self.x = float(x)
         self.y = float(y)
         self.dir = direction
         self.owner = owner            # "player" / "enemy"
         self.speed = speed
         self.power = power            # >=2 时可击穿钢块
+        self.kind = kind              # "n" 普通 / "s" 狙击弹（更细更快）/ "boss" 重弹
         self.alive = True
 
     @property
@@ -570,6 +601,10 @@ class Game:
         self.unstick_count = 0
         self.stuck_events = 0
         self.spawn_events = 0
+        self.max_combo = 0
+        self.boss_killed = 0
+        self.sniper_shots = 0
+        self.bomber_expl = 0
         self.reset_game()
 
     # -- 资源 ---------------------------------------------------------------
@@ -590,6 +625,8 @@ class Game:
         self.lives = 3
         self.paused = False
         self._carry_weapon = 0
+        self.combo = 0
+        self.combo_timer = 0.0
         self.load_level(0)
 
     def load_level(self, idx):
@@ -605,6 +642,12 @@ class Game:
         self.floaters = []
         self.powerups = []
         self.pending_spawns = 6 + idx * 2
+        # 每 5 关一场 Boss 战（第 5/10/15… 关），杂兵数量减半，Boss 单独出场
+        self.boss_level = (idx + 1) % 5 == 0
+        if self.boss_level:
+            self.pending_spawns = max(4, (6 + idx * 2) // 2)
+        self.boss = None
+        self.boss_timer = 1.2 if self.boss_level else 0.0
         self.spawn_timer = 0.6
         self.spawn_pts_i = 0
         self.msg = "第 %d 关" % (idx + 1)
@@ -756,6 +799,8 @@ class Game:
     def move(self, tank, k):
         dx, dy = DIRV[tank.dir]
         step = tank.speed * k
+        if self._on_ice(tank):
+            step *= 1.35          # 冰面加速
         for f in (1.0, 0.5, 0.25):
             nx = tank.x + dx * step * f
             ny = tank.y + dy * step * f
@@ -764,6 +809,11 @@ class Game:
                 tank.x, tank.y = nx, ny
                 return True
         return False
+
+    def _on_ice(self, tank):
+        cc = max(0, min(COLS - 1, int(tank.cx) // TILE))
+        rr = max(0, min(ROWS - 1, int(tank.cy) // TILE))
+        return self.grid[rr][cc] == ICE
 
     # -- 开火 ---------------------------------------------------------------
     def fire(self, tank):
@@ -881,6 +931,12 @@ class Game:
                 if t.speed_timer <= 0:
                     t.speed = t.base_speed
 
+        # 连杀计时：3 秒内没有新击杀就断连
+        if self.combo_timer > 0:
+            self.combo_timer -= dt
+            if self.combo_timer <= 0:
+                self.combo = 0
+
         # 敌人 AI
         for t in self.tanks:
             if t.kind == "player" or not t.alive:
@@ -917,7 +973,13 @@ class Game:
             else:
                 t.stuck = 0.0
             # 开火：对轴射目标；前方有砖墙挡路时优先开路
-            if t.cool <= 0:
+            if t.kind == "sniper":
+                self._sniper_fire(t, dt)
+            elif t.kind == "bomber":
+                self._bomber_tick(t, dt)
+            elif t.kind == "boss":
+                self._boss_tick(t, dt)
+            elif t.cool <= 0:
                 if self._brick_ahead(t):
                     self.fire(t)
                 elif random.random() < 0.014 * k and self._aims_at_target(t):
@@ -930,6 +992,11 @@ class Game:
 
         # 出兵
         self.spawn_timer -= dt
+        # Boss 关：先放 Boss，再放杂兵
+        if self.boss_timer > 0:
+            self.boss_timer -= dt
+            if self.boss_timer <= 0:
+                self._spawn_boss()
         alive_enemies = sum(1 for t in self.tanks if t.alive and t.kind != "player")
         max_alive = 3 + (1 if self.level >= 1 else 0)
         if self.pending_spawns > 0 and alive_enemies < min(4, max_alive) and self.spawn_timer <= 0:
@@ -1051,7 +1118,6 @@ class Game:
         if start == goal:
             return []
         self.bfs_calls += 1
-        HARD = (STEEL, BASE)
         prev = {start: None}
         q = deque([start])
         while q:
@@ -1111,6 +1177,66 @@ class Game:
         if dx:
             return abs(ty - t.cy) < TILE * 0.9
         return abs(tx - t.cx) < TILE * 0.9
+
+    def _sniper_fire(self, t, dt):
+        """狙击兵：先蓄力（炮管发紫光作预警），蓄满才射高速细弹。
+        蓄力一旦点着就锁定，不再要求持续对轴——否则敌人在移动，
+        「对轴」这个条件几乎永远满足不了整 1 秒，蓄力会一直被衰减打断，
+        结果狙击手一发都打不出来（实测 sniper_shots=0）。"""
+        if t.charge > 0:
+            t.charge += dt
+            if t.charge >= 0.55:
+                t.charge = 0.0
+                t.cool = t.cool_max
+                dx, dy = DIRV[t.dir]
+                bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+                by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
+                self.bullets.append(
+                    Bullet(bx + dx * 3, by + dy * 3, t.dir, "enemy",
+                           speed=12.0, power=1, kind="s"))
+                self.sniper_shots += 1
+            return
+        # 未蓄力：对得上轴才开始点引信
+        if self._aims_at_target(t) or random.random() < 0.02 * dt * 60:
+            t.charge = 0.0001
+
+    def _bomber_tick(self, t, dt):
+        """自爆兵：贴近玩家（或基地）后点燃引信，倒计时结束范围爆炸。
+        引信一旦点着就不可逆，被击毁会提前引爆——所以它也是「别靠太近」的威胁。"""
+        p = self.player
+        pcx, pcy = p.cx, p.cy
+        d = math.hypot(t.cx - pcx, t.cy - pcy)
+        near_base = abs(t.cx - (BASE_CELL[0] * TILE + 16)) < TILE * 2 and t.cy > PH * 0.6
+        if t.fuse <= 0 and (d < 72 or near_base):
+            t.fuse = 1.1
+            self.sfx.play("tick")
+        if t.fuse > 0:
+            t.fuse -= dt
+            if t.fuse <= 0:
+                self._bomber_explode(t)
+
+    def _bomber_explode(self, t):
+        """自爆兵爆炸：半径 58px 内玩家掉血（有护盾免疫），砖块被清掉。"""
+        if not t.alive:
+            return
+        t.alive = False
+        cx, cy = t.cx, t.cy
+        self.bomber_expl += 1
+        self.boom(cx, cy, 34, big=True, color=(255, 140, 60))
+        self.shake = 0.7
+        self.sfx.play("boom")
+        for dc, dr in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            cc = int(cx) // TILE + dc
+            rr = int(cy) // TILE + dr
+            if 0 <= cc < COLS and 0 <= rr < ROWS and self.grid[rr][cc] == BRICK:
+                self.grid[rr][cc] = EMPTY
+        p = self.player
+        if p is not None and p.alive and p.shield <= 0 and math.hypot(p.cx - cx, p.cy - cy) < 58:
+            self.kill_tank(p)
+        else:
+            self.score += 180
+            self.total_kills += 1
+            self.maybe_drop(t)
 
     def spawn_enemy(self):
         alive_enemies = [t for t in self.tanks if t.alive and t.kind != "player"]
@@ -1177,17 +1303,77 @@ class Game:
 
     def _do_spawn(self, x, y):
         roll = random.random()
-        if self.level >= 1 and roll < 0.18 + 0.06 * min(self.level, 3):
-            kind = "heavy"
-        elif roll < 0.45:
-            kind = "fast"
+        lv = self.level
+        # 概率分区必须互不重叠：以前写成层层 elif + 递增阈值，
+        # 高关卡时 heavy 的阈值（0.36）已经盖住了 sniper 的 0.32，狙击手永远出不来。
+        if lv >= 3:
+            # 第 4 关起：五兵种齐全
+            if roll < 0.26:
+                kind = "heavy"
+            elif roll < 0.40:
+                kind = "sniper"
+            elif roll < 0.52:
+                kind = "bomber"
+            elif roll < 0.74:
+                kind = "fast"
+            else:
+                kind = "normal"
+        elif lv >= 1:
+            # 第 2-3 关：重装 + 自爆兵
+            if roll < 0.24:
+                kind = "heavy"
+            elif roll < 0.34:
+                kind = "bomber"
+            elif roll < 0.62:
+                kind = "fast"
+            else:
+                kind = "normal"
         else:
-            kind = "normal"
+            kind = "fast" if roll < 0.45 else "normal"
         t = Tank(x, y, kind, random.choice(["down", "down", "left", "right"]))
         t.shield = 0.8
         self.tanks.append(t)
         self.boom(t.cx, t.cy, 10, color=(160, 220, 255))
         return True
+
+    def _spawn_boss(self):
+        """Boss 从中央出口进场，血厚（24 血），三阶段：炮击 → 加强炮击 → 狂暴冲撞。"""
+        x, y = cell_xy(6, 0)
+        t = Tank(x, y, "boss", "down")
+        t.shield = 1.0
+        t.phase = 1
+        self.tanks.append(t)
+        self.boss = t
+        self.boom(t.cx, t.cy, 26, big=True, color=(255, 120, 160))
+        self.shake = 0.6
+        self.msg = "BOSS 出现！"
+        self.msg_timer = 1.8
+        self.sfx.play("boom")
+
+    def _boss_tick(self, t, dt):
+        """Boss 阶段随血量推进，攻速与火力层层加码。"""
+        ratio = t.hp / max(1, t.max_hp)
+        phase = 1 if ratio > 0.66 else 2 if ratio > 0.33 else 3
+        if phase != getattr(t, "phase", 1):
+            t.phase = phase
+            t.cool_max = 0.95 / phase
+            self.add_float(t.cx, t.cy - 20, "阶段 %d" % phase, (255, 160, 200))
+            self.shake = max(self.shake, 0.4)
+            if phase == 3:
+                t.speed = t.base_speed * 1.4
+        # 阶段 2 起双发、阶段 3 三发扇形，弹速更快的重弹
+        if t.cool <= 0:
+            dx, dy = DIRV[t.dir]
+            bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+            by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
+            offsets = [0] if phase == 1 else ([-7, 7] if phase == 2 else [-10, 0, 10])
+            for off in offsets:
+                ox = bx + (off if not dx else 0)
+                oy = by + (off if dx else 0)
+                self.bullets.append(
+                    Bullet(ox + dx * 3, oy + dy * 3, t.dir, "enemy",
+                           speed=8.0, power=1, kind="boss"))
+            t.cool = t.cool_max
 
     def update_bullets(self, dt, k):
         for b in self.bullets:
@@ -1228,7 +1414,7 @@ class Game:
         for px, py in pts:
             cc = int(px) // TILE
             rr = int(py) // TILE
-            if 0 <= rr < ROWS and 0 <= cc < COLS and self.grid[rr][cc] in (BRICK, STEEL, BASE):
+            if 0 <= rr < ROWS and 0 <= cc < COLS and self.grid[rr][cc] in BULLET_BLOCK:
                 hit = (rr, cc, self.grid[rr][cc])
                 break
         if hit is None:
@@ -1281,6 +1467,11 @@ class Game:
                 return
 
     def kill_tank(self, t):
+        # 自爆兵被击毁会提前引爆，绕一圈回到这里，用 _exploded 防递归
+        if t.kind == "bomber" and not getattr(t, "_exploded", False):
+            t._exploded = True
+            self._bomber_explode(t)
+            return
         t.alive = False
         self.boom(t.cx, t.cy, 26, big=True, color=(255, 150, 60))
         self.sfx.play("boom")
@@ -1292,10 +1483,25 @@ class Game:
             self._carry_weapon = max(0, t.weapon - 1)
             self.sfx.play("die")
         else:
-            gain = {"normal": 100, "fast": 200, "heavy": 300}[t.kind]
+            gain = {"normal": 100, "fast": 200, "heavy": 300,
+                    "sniper": 250, "bomber": 180, "boss": 2000}[t.kind]
+            # 连杀：3 秒内连续击杀加成 1.0 / 1.2 / 1.4 ...
+            self.combo += 1
+            self.combo_timer = 3.0
+            self.max_combo = max(self.max_combo, self.combo)
+            mult = 1.0 + min(1.0, (self.combo - 1) * 0.2)
+            gain = int(gain * mult)
             self.score += gain
             self.total_kills += 1
             self.add_float(t.cx, t.cy - 6, "+%d" % gain)
+            if self.combo >= 2:
+                self.add_float(t.cx, t.cy - 24, "COMBO x%d" % self.combo, (255, 220, 120))
+            if t.kind == "boss":
+                self.boss_killed += 1
+                self.boom(t.cx, t.cy, 60, big=True, color=(255, 120, 160))
+                self.shake = 1.2
+                self.msg = "BOSS 击破！"
+                self.msg_timer = 2.0
             self.maybe_drop(t)
 
     def _free_cell_near(self, t, radius=2):
@@ -1331,10 +1537,9 @@ class Game:
         return random.choice(best)[:2]
 
     def _reachable_cells(self, start):
-        """从 start 出发按 HARD(钢/基地) 判定的可达格集合，用于判断道具能否被捡到。"""
+        """从 start 出发按 HARD(钢/基地/水) 判定的可达格集合，用于判断道具能否被捡到。"""
         seen = {start}
         q = deque([start])
-        HARD = (STEEL, BASE)
         while q:
             cur = q.popleft()
             for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -1349,7 +1554,8 @@ class Game:
 
     def maybe_drop(self, t):
         """击杀敌人掉道具：重型坦克概率更高。落点对齐格心，且保证玩家可达。"""
-        base = {"normal": 0.10, "fast": 0.13, "heavy": 0.30}[t.kind]
+        base = {"normal": 0.10, "fast": 0.13, "heavy": 0.30,
+                "sniper": 0.28, "bomber": 0.20, "boss": 1.0}.get(t.kind, 0.10)
         if random.random() > base:
             return
         cell = self._free_cell_near(t, 2)
@@ -1506,6 +1712,23 @@ class Game:
         self.draw_hud(s)
         self.draw_overlay(s)
 
+    def draw_boss_bar(self, s, x, y):
+        """Boss 血条画在 HUD 里（之前画在场地顶部，正好盖住从 (6,0) 进场的 Boss 本体）。"""
+        b = getattr(self, "boss", None)
+        if b is None or not b.alive:
+            return y
+        w = HUD_W - 30
+        ratio = max(0.0, b.hp / max(1, b.max_hp))
+        phase = getattr(b, "phase", 1)
+        col = (232, 96, 120) if phase == 1 else (240, 140, 70) if phase == 2 else (255, 80, 60)
+        label = self.f_xs.render("BOSS 阶段 %d" % phase, True, (255, 200, 220))
+        s.blit(label, (x, y))
+        y += 16
+        pygame.draw.rect(s, (60, 60, 68), (x, y, w, 9), border_radius=2)
+        pygame.draw.rect(s, col, (x, y, int(w * ratio), 9), border_radius=2)
+        pygame.draw.rect(s, (240, 240, 246), (x, y, w, 9), 1, border_radius=2)
+        return y + 18
+
     def draw_tiles(self, s, ox, oy):
         for r in range(ROWS):
             for c in range(COLS):
@@ -1537,6 +1760,18 @@ class Game:
                         gx = x + 2 + ((x * 7 + y * 13 + gi * 29) % 25)
                         gy = y + 2 + ((x * 11 + y * 5 + gi * 37) % 25)
                         pygame.draw.circle(s, C_GRASS_HI, (gx, gy), 3)
+                elif t == WATER:
+                    pygame.draw.rect(s, C_WATER, (x, y, TILE, TILE))
+                    # 波纹用格子坐标做确定性偏移，避免每帧抖动
+                    for wi in range(2):
+                        wy = y + 8 + wi * 12 + ((x * 5 + y * 3) % 3)
+                        pygame.draw.line(s, C_WATER_HI, (x + 3, wy), (x + 13, wy), 2)
+                        pygame.draw.line(s, (44, 92, 168), (x + 17, wy + 3), (x + 28, wy + 3), 2)
+                elif t == ICE:
+                    pygame.draw.rect(s, C_ICE, (x, y, TILE, TILE))
+                    pygame.draw.rect(s, C_ICE_HI, (x, y, TILE, 2))
+                    pygame.draw.line(s, C_ICE_HI, (x + 4, y + TILE - 5), (x + TILE - 5, y + 4), 2)
+                    pygame.draw.line(s, (96, 148, 178), (x + 9, y + TILE - 3), (x + TILE - 3, y + 9), 1)
                 elif t == BASE:
                     self.draw_base(s, x, y)
 
@@ -1636,6 +1871,22 @@ class Game:
             else:
                 pygame.draw.rect(s, (255, 200, 90),
                                  (cx - 3, cy if dy > 0 else cy - L, 6, L), 1)
+        # 狙击手蓄力：炮口亮点逐渐变亮，作为开火预警
+        if t.kind == "sniper" and t.charge > 0:
+            a = int(120 + 135 * min(1.0, t.charge))
+            gr = 3 + int(4 * min(1.0, t.charge))
+            pygame.draw.circle(s, (220, 160, 255), (int(cx + dx * 15), int(cy + dy * 15)), gr)
+            pygame.draw.circle(s, (255, 255, 255), (int(cx + dx * 15), int(cy + dy * 15)), max(1, gr - 2))
+        # 自爆兵引信：闪烁的橙红环
+        if t.kind == "bomber" and t.fuse > 0:
+            if int(t.fuse * 16) % 2 == 0:
+                pygame.draw.rect(s, (255, 120, 40), r.inflate(6, 6), 2, border_radius=4)
+            else:
+                pygame.draw.rect(s, (255, 220, 120), r.inflate(6, 6), 2, border_radius=4)
+        # Boss 狂暴阶段：外圈红光
+        if t.kind == "boss" and getattr(t, "phase", 1) >= 2:
+            pygame.draw.rect(s, (255, 90, 130), r.inflate(8, 8), 1, border_radius=4)
+
         # 护盾
         if t.shield > 0 and t.kind == "player":
             a = 90 + int(80 * math.sin(t.shield * 14))
@@ -1656,32 +1907,33 @@ class Game:
             s.blit(surf, (x, y))
             y += gap
 
-        line("坦克大战", self.f_hi, C_ACCENT, 34)
+        line("坦克大战", self.f_hi, C_ACCENT, 30)
         pygame.draw.line(s, (60, 60, 70), (x, y), (x0 + HUD_W - 12, y))
-        y += 12
+        y += 10
 
-        line("得分", self.f_xs, C_DIM, 16)
-        line("%d" % self.score, self.f_md, C_TEXT, 26)
-        line("最高", self.f_xs, C_DIM, 16)
-        line("%d" % max(self.best, self.score), self.f_sm, C_DIM, 24)
+        line("得分", self.f_xs, C_DIM, 14)
+        line("%d" % self.score, self.f_md, C_TEXT, 24)
 
-        y += 4
-        line("关卡", self.f_xs, C_DIM, 16)
-        line("%d / %d" % (self.level + 1, len(LEVELS)), self.f_md, C_TEXT, 26)
+        # 最高分与得分同排展示，省掉一整块垂直空间
+        best_surf = self.f_xs.render("最高  %d" % max(self.best, self.score), True, C_DIM)
+        s.blit(best_surf, (x, y))
+        y += 24
 
-        y += 4
-        line("生命", self.f_xs, C_DIM, 16)
+        line("关卡", self.f_xs, C_DIM, 14)
+        line("%d / %d" % (self.level + 1, len(LEVELS)), self.f_md, C_TEXT, 24)
+
+        line("生命", self.f_xs, C_DIM, 15)
         # 小坦克图标
         alive = max(0, self.lives)
         for i in range(min(5, alive)):
             ix = x + i * 20
             pygame.draw.rect(s, C_PLAYER, (ix, y, 14, 12))
             pygame.draw.rect(s, C_PLAYER_2, (ix + 5, y - 3, 4, 6))
-        y += 24
+        y += 18
 
         # 武器等级
         wp = self.player.weapon if self.player else 0
-        line("武器", self.f_xs, C_DIM, 16)
+        line("武器", self.f_xs, C_DIM, 15)
         for i in range(MAX_WEAPON + 1):
             bx = x + i * 18
             if i <= wp:
@@ -1689,24 +1941,39 @@ class Game:
                 pygame.draw.rect(s, C_PLAYER_2, (bx, y, 13, 10), 1)
             else:
                 pygame.draw.rect(s, (60, 60, 68), (bx, y, 13, 10), 1)
-        y += 22
+        y += 18
+
+        # Boss 血条放在 HUD 里，不再盖住场地上方进场的 Boss
+        y = self.draw_boss_bar(s, x, y)
+
+        # 连杀显示：只在 2 连以上且计时未断时出现
+        if self.combo >= 2 and self.combo_timer > 0:
+            line("连杀  x%d" % self.combo, self.f_xs, (255, 220, 120), 16)
+            bar_w = int((HUD_W - 30) * max(0.0, self.combo_timer / 3.0))
+            pygame.draw.rect(s, (70, 60, 30), (x, y, HUD_W - 30, 3))
+            pygame.draw.rect(s, (255, 220, 120), (x, y, bar_w, 3))
+            y += 12
+        else:
+            y += 2
 
         # 剩余敌军 = 未出场 + 场上存活，否则场上还有敌人时这一栏会是空的
         left = max(0, self.pending_spawns) + sum(
             1 for t in self.tanks if t.alive and t.kind != "player")
-        line("剩余敌军", self.f_xs, C_DIM, 16)
+        line("剩余敌军", self.f_xs, C_DIM, 15)
+        rows_used = 1
         for i in range(min(left, 12)):
             gx = x + (i % 6) * 20
-            gy = y + (i // 6) * 16
-            pygame.draw.rect(s, C_HEAVY, (gx, gy, 12, 10))
-        y += 34
+            gy = y + (i // 6) * 13
+            pygame.draw.rect(s, C_HEAVY, (gx, gy, 12, 9))
+            rows_used = max(rows_used, i // 6 + 1)
+        y += rows_used * 13 + 6
 
-        # 底部操作提示
-        y = PAD + PH - 92
-        pygame.draw.line(s, (60, 60, 70), (x, y - 8), (x0 + HUD_W - 12, y - 8))
+        # 底部操作提示：从 HUD 底边往上排，避免和中部的统计区重叠
+        hint_y = PAD + PH - 80
+        pygame.draw.line(s, (60, 60, 70), (x, hint_y - 6), (x0 + HUD_W - 12, hint_y - 6))
         for txt in ("方向键/WASD 移动", "空格 / J 开火", "P 暂停   R 重开", "Esc 退出"):
-            s.blit(self.f_xs.render(txt, True, C_DIM), (x, y))
-            y += 18
+            s.blit(self.f_xs.render(txt, True, C_DIM), (x, hint_y))
+            hint_y += 17
 
         # 关卡信息条
         if self.msg_timer > 0 and self.state == "playing":
@@ -1775,12 +2042,15 @@ class Game:
                       % (frame, self.state, self.level + 1, self.score, self.lives,
                          len(self.tanks), len(self.bullets), self.pending_spawns, self.msg))
                 print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
-                      "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d"
+                      "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d "
+                      "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d"
                       % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
                          self.steel_breaks,
                          self.player.weapon if self.player else -1,
                          self.total_kills, self.best,
-                         self.stuck_events, self.unstick_count, self.spawn_events))
+                         self.stuck_events, self.unstick_count, self.spawn_events,
+                         self.max_combo, self.boss_killed,
+                         self.sniper_shots, self.bomber_expl))
                 self.running = False
         pygame.quit()
 
