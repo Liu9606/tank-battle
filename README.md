@@ -29,7 +29,7 @@
 
 ```
 tank-battle/
-├── tank.py            游戏全部逻辑（单文件，约 1160 行）
+├── tank.py            游戏全部逻辑（单文件，约 1020 行）
 ├── tank.spec          PyInstaller 打包配置
 ├── build.bat          一键打包脚本
 ├── make_icon.py       程序化生成 icon.ico
