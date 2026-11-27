@@ -52,3 +52,14 @@ smoke_*.txt
 shots/
 shots2/
 *.png
+
+# PyInstaller 打包产物
+build/
+dist/
+*.ico
+icon_preview.png
+exe_out.txt
+exe_err.txt
+
+# 调试脚本
+check_window.py

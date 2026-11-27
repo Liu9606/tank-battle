@@ -288,10 +288,38 @@ class Bullet:
 # ----------------------------------------------------------------------------
 # 主游戏
 # ----------------------------------------------------------------------------
+def resource_path(name):
+    """兼容 PyInstaller 单文件模式（资源被解包到 _MEIPASS）"""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
+
+def make_window_icon(size=64):
+    """程序内绘制窗口图标，不依赖外部 ico"""
+    s = pygame.Surface((size, size), pygame.SRCALPHA)
+    u = size / 32.0
+    pygame.draw.rect(s, (26, 26, 32), (0, 0, size, size), border_radius=int(5 * u))
+    pygame.draw.polygon(s, (108, 108, 122), [(4 * u, 11 * u), (9 * u, 9 * u), (9 * u, 26 * u), (4 * u, 24 * u)])
+    pygame.draw.polygon(s, (108, 108, 122), [(28 * u, 11 * u), (23 * u, 9 * u), (23 * u, 26 * u), (28 * u, 24 * u)])
+    pygame.draw.rect(s, (206, 168, 44), (10 * u, 11 * u, 12 * u, 14 * u))
+    pygame.draw.rect(s, (248, 236, 132), (10 * u, 11 * u, 12 * u, 14 * u), max(1, int(u)))
+    pygame.draw.rect(s, (255, 244, 176), (13 * u, 14.5 * u, 6 * u, 6 * u))
+    pygame.draw.rect(s, (255, 244, 176), (14.8 * u, 2.5 * u, 2.4 * u, 13 * u))
+    return s
+
+
 class Game:
     def __init__(self):
         pygame.display.set_caption("坦克大战 Tank Battle")
         self.screen = pygame.display.set_mode((WIN_W, WIN_H))
+        try:
+            icon_png = resource_path("window_icon.png")
+            if os.path.exists(icon_png):
+                pygame.display.set_icon(pygame.image.load(icon_png))
+            else:
+                pygame.display.set_icon(make_window_icon())
+        except Exception:
+            pass
         self.clock = pygame.time.Clock()
         self.f_hi = load_font(26, True)
         self.f_md = load_font(18, True)
