@@ -411,6 +411,7 @@ class Tank:
         self.acc = 0.0
         self.tg = None
         self.tg_until = 0.0
+        self.rescue_cd = 0.0
 
     @property
     def rect(self):
@@ -566,6 +567,9 @@ class Game:
         self.pw_by_kind = {}
         self.bfs_calls = 0
         self.steel_breaks = 0
+        self.unstick_count = 0
+        self.stuck_events = 0
+        self.spawn_events = 0
         self.reset_game()
 
     # -- 资源 ---------------------------------------------------------------
@@ -661,6 +665,74 @@ class Game:
         dx, dy = DIRV[direction]
         r = tank.rect.move(dx * dist, dy * dist)
         return not self.is_blocked(r) and not self.tank_overlap(r, tank)
+
+    def tank_blocking(self, tank, direction, dist=TILE * 0.9):
+        """前方被**别的坦克**（而不是地块）挡住时返回那辆坦克，否则 None。
+        pick_dir 的兜底分支以前用 is_blocked 判路，只认地形不认车，
+        所以两车对顶时会一直返回同一个方向，谁也走不了。"""
+        r = _rect_ahead(tank, direction, dist)
+        for o in self.tanks:
+            if o is tank or not o.alive:
+                continue
+            if r.colliderect(o.rect):
+                return o
+        return None
+
+    def _yield_dir(self, tank):
+        """两车对顶时的让行方向：只有对方也朝着自己才让，单向阻挡由对方绕。"""
+        other = self.tank_blocking(tank, tank.dir)
+        if other is None:
+            return None
+        # 对方是否朝向我（点积 > 0）
+        odx, ody = DIRV[other.dir]
+        if odx * (tank.cx - other.cx) + ody * (tank.cy - other.cy) <= 0:
+            return None
+        # 让行优先级：重装车不退让，轻车让重车，同类型才按随机分先后
+        if tank.kind == "heavy" and other.kind != "heavy":
+            return None
+        perp = ["up", "down"] if tank.dir in ("left", "right") else ["left", "right"]
+        random.shuffle(perp)
+        for d in perp:
+            if self.can_move(tank, d, TILE * 0.8):
+                return d
+        # 垂直方向也堵着：直接倒车
+        back = {"up": "down", "down": "up", "left": "right", "right": "left"}[tank.dir]
+        if self.can_move(tank, back, TILE * 0.8):
+            return back
+        return None
+
+    def _unstick(self, tank, max_radius=2):
+        """分级硬救援：先倒车，再拉回最近可通行格心。只在该车确实动不了时调用。"""
+        back = {"up": "down", "down": "up", "left": "right", "right": "left"}[tank.dir]
+        if max_radius <= 2 and self.can_move(tank, back, TILE * 0.9):
+            tank.path = []
+            tank.stuck = 0.0
+            tank.dir = back
+            return True
+        cc = max(0, min(COLS - 1, int(tank.cx) // TILE))
+        rr = max(0, min(ROWS - 1, int(tank.cy) // TILE))
+        cands = [(cc, rr)]
+        for radius in range(1, max_radius + 1):
+            for dc in range(-radius, radius + 1):
+                for dr in range(-radius, radius + 1):
+                    if max(abs(dc), abs(dr)) == radius:
+                        cands.append((cc + dc, rr + dr))
+        for c, r in cands:
+            if not (0 <= c < COLS and 0 <= r < ROWS):
+                continue
+            if self.grid[r][c] in SOLID:
+                continue
+            x, y = cell_xy(c, r)
+            rect = pygame.Rect(x, y, TANK_SIZE, TANK_SIZE)
+            if self.is_blocked(rect) or self.tank_overlap(rect, tank):
+                continue
+            tank.x, tank.y = float(x), float(y)
+            tank.path = []
+            tank.stuck = 0.0
+            tank.think = random.uniform(0.05, 0.2)
+            self.unstick_count += 1
+            return True
+        return False
 
     def set_dir(self, tank, new_dir):
         if tank.dir == new_dir:
@@ -815,10 +887,19 @@ class Game:
                 continue
             t.think -= dt
             t.path_timer -= dt
+            if t.rescue_cd > 0:
+                t.rescue_cd -= dt
             if t.think <= 0:
                 t.think = random.uniform(0.35, 0.9)
-                # 必须走 set_dir：它会做格子对齐，否则敌人会漂离通道中线卡死
-                self.set_dir(t, self.pick_dir(t))
+                # 先看是不是和别的车顶上了：对顶时按优先级让行，否则照常寻路
+                yd = self._yield_dir(t)
+                if yd is not None:
+                    t.path = []
+                    t.stuck = 0.0
+                    self.set_dir(t, yd)
+                else:
+                    # 必须走 set_dir：它会做格子对齐，否则敌人会漂离通道中线卡死
+                    self.set_dir(t, self.pick_dir(t))
             blocked = not self.move(t, k)
             if blocked:
                 t.stuck += dt
@@ -826,6 +907,13 @@ class Game:
                 if t.stuck > 0.6:
                     t.path = []          # 长时间卡死才清路径重算
                     t.path_timer = 0.0
+                if t.stuck > 1.2 and t.rescue_cd <= 0:
+                    # 超过 1.2 秒完全动不了：判定为真卡位，强制救援并记账
+                    # rescue_cd 防止救援失败时每帧重复计数
+                    self.stuck_events += 1
+                    t.rescue_cd = 0.5
+                    self._unstick(t)
+                    t.think = random.uniform(0.15, 0.35)
             else:
                 t.stuck = 0.0
             # 开火：对轴射目标；前方有砖墙挡路时优先开路
@@ -902,6 +990,7 @@ class Game:
                 return want
 
         # 无路可走：朝目标轴硬推（前方砖墙会由 _brick_ahead 开路）
+        # 注意必须同时排除「被别的坦克堵住」的方向，否则两车对顶会永久互顶
         tx, ty = self._target_pos(t)
         opts = []
         if abs(tx - t.cx) > 6:
@@ -910,14 +999,14 @@ class Game:
             opts.append("down" if ty > t.cy else "up")
         random.shuffle(opts)
         for d in opts:
-            if not self.is_blocked(_rect_ahead(t, d, 6)):
+            if not self.is_blocked(_rect_ahead(t, d, 6)) and self.tank_blocking(t, d) is None:
                 return d
         cand = ["up", "down", "left", "right"]
         random.shuffle(cand)
         for d in cand:
             if self.can_move(t, d, 4):
                 return d
-        # 全被围死：保持原方向，靠开炮开路
+        # 全被围死：保持原方向，靠开炮开路（真卡住由调用方的 _unstick 兜底）
         return t.dir
 
     def _brick_ahead(self, t, dist=TILE + 8):
@@ -1033,19 +1122,72 @@ class Game:
             r = pygame.Rect(x, y, TANK_SIZE, TANK_SIZE)
             if self.is_blocked(r) or self.tank_overlap(r, None):
                 continue
-            roll = random.random()
-            if self.level >= 1 and roll < 0.18 + 0.06 * min(self.level, 3):
-                kind = "heavy"
-            elif roll < 0.45:
-                kind = "fast"
-            else:
-                kind = "normal"
-            t = Tank(x, y, kind, random.choice(["down", "down", "left", "right"]))
-            t.shield = 0.8
-            self.tanks.append(t)
-            self.boom(t.cx, t.cy, 10, color=(160, 220, 255))
-            return True
+            return self._do_spawn(x, y)
+        # 三个出口全被占：以前直接 return False，出兵就此作废，
+        # 关卡永远打不完（pending_spawns 永远减不下去）。这里分级强清场。
+        for col, row in order:
+            x, y = cell_xy(col, row)
+            r = pygame.Rect(x, y, TANK_SIZE, TANK_SIZE)
+            # 1) 堵在出口的砖块直接清掉
+            for cc in (col - 1, col, col + 1):
+                for rr in (row, row + 1):
+                    if (0 <= cc < COLS and 0 <= rr < ROWS
+                            and self.grid[rr][cc] == BRICK):
+                        self.grid[rr][cc] = EMPTY
+            # 2) 赖在出口格子里的敌人推走，半径逐级放大
+            for o in list(self.tanks):
+                if o.alive and o.kind != "player" and r.colliderect(o.rect):
+                    for rad in (2, 3, 5):
+                        if self._unstick(o, rad):
+                            break
+            if not self.is_blocked(r) and not self.tank_overlap(r, None):
+                self.spawn_events += 1
+                return self._do_spawn(x, y)
+        # 3) 出口被围死（例如出口区域整片被堵）：改到全图任意空格出兵，
+        #    宁可位置不对也不能让关卡卡在打不完的状态。
+        cell = self._any_free_cell()
+        if cell is not None:
+            self.spawn_events += 1
+            x, y = cell_xy(cell[0], cell[1])
+            return self._do_spawn(x, y)
+        self.spawn_events += 1
         return False
+
+    def _any_free_cell(self):
+        """全图找一个能放坦克的空格，离敌人出口近的优先。"""
+        reach = None
+        if self.player is not None:
+            reach = self._reachable_cells(self._cell_of(self.player))
+        best = []
+        for c in range(COLS):
+            for r in range(ROWS):
+                if self.grid[r][c] in SOLID:
+                    continue
+                rect = pygame.Rect(c * TILE + ALIGN, r * TILE + ALIGN,
+                                   TANK_SIZE, TANK_SIZE)
+                if self.is_blocked(rect) or self.tank_overlap(rect, None):
+                    continue
+                if reach is not None and (c, r) not in reach:
+                    continue   # 别把敌人放到玩家根本去不了的地方
+                best.append((r * 3, c, r))   # 靠上优先，模拟从上方进场
+        if not best:
+            return None
+        best.sort()
+        return best[0][1:]
+
+    def _do_spawn(self, x, y):
+        roll = random.random()
+        if self.level >= 1 and roll < 0.18 + 0.06 * min(self.level, 3):
+            kind = "heavy"
+        elif roll < 0.45:
+            kind = "fast"
+        else:
+            kind = "normal"
+        t = Tank(x, y, kind, random.choice(["down", "down", "left", "right"]))
+        t.shield = 0.8
+        self.tanks.append(t)
+        self.boom(t.cx, t.cy, 10, color=(160, 220, 255))
+        return True
 
     def update_bullets(self, dt, k):
         for b in self.bullets:
@@ -1156,18 +1298,69 @@ class Game:
             self.add_float(t.cx, t.cy - 6, "+%d" % gain)
             self.maybe_drop(t)
 
+    def _free_cell_near(self, t, radius=2):
+        """在 t 附近找一个能放道具的格子：必须非 SOLID、且玩家能走到。
+        以前直接拿敌人坐标 +2 当落点，道具会卡在半格位置，玩家擦边撞不上。"""
+        cc = max(0, min(COLS - 1, int(t.cx) // TILE))
+        rr = max(0, min(ROWS - 1, int(t.cy) // TILE))
+        reach = None
+        if self.player is not None:
+            reach = self._reachable_cells(self._cell_of(self.player))
+        cands = [(cc, rr)]
+        for r in range(1, radius + 1):
+            for dc in range(-r, r + 1):
+                for dr in range(-r, r + 1):
+                    if max(abs(dc), abs(dr)) == r:
+                        cands.append((cc + dc, rr + dr))
+        ok = []
+        for c, r in cands:
+            if not (0 <= c < COLS and 0 <= r < ROWS):
+                continue
+            if self.grid[r][c] in SOLID:
+                continue
+            if self.tank_overlap(pygame.Rect(c * TILE + ALIGN, r * TILE + ALIGN, 22, 22), None):
+                continue
+            if reach is not None and (c, r) not in reach:
+                continue   # 玩家打不到的地方不放
+            ok.append((c, r, abs(c - cc) + abs(r - rr)))
+        if not ok:
+            return None
+        ok.sort(key=lambda v: v[2])
+        # 同距离内随机，避免永远是左上角那格
+        best = [v for v in ok if v[2] == ok[0][2]]
+        return random.choice(best)[:2]
+
+    def _reachable_cells(self, start):
+        """从 start 出发按 HARD(钢/基地) 判定的可达格集合，用于判断道具能否被捡到。"""
+        seen = {start}
+        q = deque([start])
+        HARD = (STEEL, BASE)
+        while q:
+            cur = q.popleft()
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nc, nr = cur[0] + dc, cur[1] + dr
+                if not (0 <= nc < COLS and 0 <= nr < ROWS):
+                    continue
+                if (nc, nr) in seen or self.grid[nr][nc] in HARD:
+                    continue
+                seen.add((nc, nr))
+                q.append((nc, nr))
+        return seen
+
     def maybe_drop(self, t):
-        """击杀敌人掉道具：重型坦克概率更高"""
+        """击杀敌人掉道具：重型坦克概率更高。落点对齐格心，且保证玩家可达。"""
         base = {"normal": 0.10, "fast": 0.13, "heavy": 0.30}[t.kind]
         if random.random() > base:
             return
-        # 别压在地块里
-        if self.is_blocked(pygame.Rect(int(t.x), int(t.y), 22, 22)):
-            return
+        cell = self._free_cell_near(t, 2)
+        if cell is None:
+            return                      # 附近真的没地方放，干脆不掉
         kind = random.choices(
             [P_SHIELD, P_SPEED, P_STAR, P_BOMB, P_LIFE],
             weights=[28, 24, 26, 16, 6], k=1)[0]
-        self.powerups.append(Powerup(t.x + 2, t.y + 2, kind))
+        # 22×22 的道具居中到 32×32 的格子里
+        x, y = cell_xy(cell[0], cell[1])
+        self.powerups.append(Powerup(x + 5, y + 5, kind))
         self.pw_dropped += 1
         self.sfx.play("tick")
 
@@ -1237,10 +1430,19 @@ class Game:
             if pu.life <= 0:
                 pu.alive = False
                 continue
-            if p is not None and p.alive and pu.rect.colliderect(p.rect):
-                pu.alive = False
-                self.apply_powerup(pu.kind)
-                self.sfx.play("tick")
+            if p is not None and p.alive:
+                # 吸附：玩家贴近时道具主动靠过去，避免擦边捡不到
+                ddx = p.cx - (pu.x + 11)
+                ddy = p.cy - (pu.y + 11)
+                dist = (ddx * ddx + ddy * ddy) ** 0.5
+                if 0 < dist < 34:
+                    pull = min(dist, 220 * dt)
+                    pu.x += ddx / dist * pull
+                    pu.y += ddy / dist * pull
+                if pu.rect.colliderect(p.rect):
+                    pu.alive = False
+                    self.apply_powerup(pu.kind)
+                    self.sfx.play("tick")
         self.powerups = [pu for pu in self.powerups if pu.alive]
 
     def _update_particles(self, dt, k):
@@ -1489,7 +1691,9 @@ class Game:
                 pygame.draw.rect(s, (60, 60, 68), (bx, y, 13, 10), 1)
         y += 22
 
-        left = max(0, self.pending_spawns)
+        # 剩余敌军 = 未出场 + 场上存活，否则场上还有敌人时这一栏会是空的
+        left = max(0, self.pending_spawns) + sum(
+            1 for t in self.tanks if t.alive and t.kind != "player")
         line("剩余敌军", self.f_xs, C_DIM, 16)
         for i in range(min(left, 12)):
             gx = x + (i % 6) * 20
@@ -1548,11 +1752,13 @@ class Game:
     def run(self, smoke_frames=0):
         frame = 0
         shot_dir = os.environ.get("TANK_SHOT")
+        # TANK_AUTO=1：机器人接管操作，但保留真实窗口显示（演示/联调用）
+        auto = bool(os.environ.get("TANK_AUTO"))
         while self.running:
             dt = self.clock.tick(FPS) / 1000.0
             dt = min(dt, 0.05)
             self.handle_events()
-            if smoke_frames:
+            if smoke_frames or auto:
                 self._smoke_input()
             self.update(dt)
             self.draw()
@@ -1569,11 +1775,12 @@ class Game:
                       % (frame, self.state, self.level + 1, self.score, self.lives,
                          len(self.tanks), len(self.bullets), self.pending_spawns, self.msg))
                 print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
-                      "weapon=%d kills=%d best=%d"
+                      "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d"
                       % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
                          self.steel_breaks,
                          self.player.weapon if self.player else -1,
-                         self.total_kills, self.best))
+                         self.total_kills, self.best,
+                         self.stuck_events, self.unstick_count, self.spawn_events))
                 self.running = False
         pygame.quit()
 
@@ -1605,7 +1812,10 @@ class Game:
         pcell = (max(0, min(COLS - 1, int(p.cx) // TILE)),
                  max(0, min(ROWS - 1, int(p.cy) // TILE)))
 
-        # 1) 对准了就开火（最优先，随时可做）
+        # 1) 已经对准了就开火（最优先，随时可做）
+        #    注意：这里**不能**主动转向。set_dir() 会把坦克对齐到格子中心，
+        #    与 BFS 的格子假设冲突，会让 pcell 每帧抖动、路径反复重算
+        #    （实测 bfs 1481 → 11045，越打越乱）。转向交给走位去完成。
         for e in enemies:
             if p.dir in ("left", "right"):
                 if abs(e.cy - p.cy) < TILE * 0.8 and (e.cx - p.cx) * DIRV[p.dir][0] > 0:
@@ -1615,22 +1825,29 @@ class Game:
                 if abs(e.cx - p.cx) < TILE * 0.8 and (e.cy - p.cy) * DIRV[p.dir][1] > 0:
                     self.fire(p)
                     return
-        # 前方有砖挡路且附近有敌人，先开路
+
+        # 2) 前方有砖挡路且还有敌人，先开路
         if enemies and self._brick_ahead(p):
             self.fire(p)
             return
 
-        # 2) 基地受威胁：优先回防最近的入侵者
-        threats = [e for e in enemies
-                   if abs(e.cx - bcx) < TILE * 3.0 and e.cy > PH * 0.45]
-        if threats:
-            e = min(threats, key=lambda z: abs(z.cx - bcx) + abs(z.cy - bcy))
-            goal = (max(0, min(COLS - 1, int(e.cx) // TILE)),
-                    max(0, min(ROWS - 1, int(e.cy) // TILE)))
-            self._bot_goto(p, pcell, goal)
-            return
+        def db(e):
+            return abs(e.cx - bcx) + abs(e.cy - bcy)
 
-        # 3) 顺路捡道具（自检需覆盖道具链路）
+        # 3) 基地警戒：阈值随「机器人自己离基地的距离」动态放宽
+        #    机器人跑到地图另一头清场时，只要有敌人越过中线就得回防，
+        #    否则回防路程比敌人到基地的路程还长，必被偷家。
+        my_d = (abs(p.cx - bcx) + abs(p.cy - bcy)) / TILE
+        warn = 3.0 + min(4.0, my_d * 0.45)
+        threats = [e for e in enemies
+                   if abs(e.cx - bcx) < TILE * (warn + 1.5)
+                   and e.cy > PH * (0.45 - min(0.12, my_d * 0.012))]
+        if threats:
+            e = min(threats, key=db)
+            if self._bot_goto(p, pcell, self._cell_of(e)):
+                return
+
+        # 4) 顺路捡道具（自检需覆盖道具链路）
         if self.powerups:
             close = min(self.powerups,
                         key=lambda pu: abs(pu.x - p.x) + abs(pu.y - p.y))
@@ -1640,20 +1857,24 @@ class Game:
                 self._bot_goto(p, pcell, goal)
                 return
 
-        # 4) 追敌人：优先杀离基地最近的（防守优先），场上没压力时才按距离追
+        # 5) 主动清场：有压力时杀离基地最近的，无压力时杀最近的。
+        #    纯蹲守挡不住多路进攻，必须出去把敌人杀在半路。
         if enemies:
-            danger = any(abs(e.cx - bcx) < TILE * 5.0 and e.cy > PH * 0.35 for e in enemies)
+            danger = any(abs(e.cx - bcx) < TILE * 5.0 and e.cy > PH * 0.35
+                         for e in enemies)
             if danger:
-                e = min(enemies, key=lambda z: abs(z.cx - bcx) + abs(z.cy - bcy))
+                e = min(enemies, key=db)
             else:
                 e = min(enemies, key=lambda z: abs(z.cx - p.cx) + abs(z.cy - p.cy))
-            goal = (max(0, min(COLS - 1, int(e.cx) // TILE)),
-                    max(0, min(ROWS - 1, int(e.cy) // TILE)))
-            if self._bot_goto(p, pcell, goal):
+            if self._bot_goto(p, pcell, self._cell_of(e)):
                 return
 
-        # 5) 无事可做：回基地附近待命
+        # 6) 无事可做：回基地正上方待命
         self._bot_goto(p, pcell, (bx, max(0, by - 2)))
+
+    def _cell_of(self, t):
+        return (max(0, min(COLS - 1, int(t.cx) // TILE)),
+                max(0, min(ROWS - 1, int(t.cy) // TILE)))
 
     def _bot_goto(self, p, pcell, goal):
         """按格子 BFS 走一步（路径缓存，目标变了才重算）"""
@@ -1693,6 +1914,11 @@ def main():
 
     smoke = int(os.environ.get("TANK_SMOKE", "0") or 0)
     game = Game()
+    # TANK_AUTO=1：开场即进入游戏，由机器人接管操作（演示用）
+    if os.environ.get("TANK_AUTO"):
+        game.state = "playing"
+        game.msg = ""
+        game.msg_timer = 0.0
     # TANK_LEVEL=N 直接从第 N 关开始（1-based），用于逐关验收地图
     lv = int(os.environ.get("TANK_LEVEL", "0") or 0)
     if lv > 0:
