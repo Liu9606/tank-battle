@@ -47,10 +47,14 @@ desktop.ini
 # 游戏运行时产物
 *.log
 smoke_*.txt
+save.json
 
 # smoke 测试截图帧
 shots/
 shots2/
+shots_v2/
+shots_exe/
+shots_final/
 *.png
 
 # PyInstaller 打包产物

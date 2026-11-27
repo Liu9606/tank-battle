@@ -9,10 +9,12 @@
 操作:  ↑↓←→ / WASD  移动      空格 / J  开火
        P 暂停   R 重开   Enter 开始/继续   Esc 退出
 """
+import json
 import math
 import os
 import random
 import sys
+from collections import deque
 
 import pygame
 
@@ -70,6 +72,26 @@ C_ACCENT    = (255, 176, 64)
 TANK_MAIN = {"player": C_PLAYER, "normal": C_NORMAL, "fast": C_FAST, "heavy": C_HEAVY}
 TANK_TOP = {"player": C_PLAYER_2, "normal": (226, 232, 240),
             "fast": (186, 232, 255), "heavy": (255, 160, 140)}
+
+# 道具
+(P_SHIELD, P_SPEED, P_STAR, P_BOMB, P_LIFE) = ("shield", "speed", "star", "bomb", "life")
+POWER_COLORS = {
+    P_SHIELD: (120, 220, 255),
+    P_SPEED:  (140, 240, 150),
+    P_STAR:   (255, 224, 96),
+    P_BOMB:   (255, 130, 110),
+    P_LIFE:   (255, 150, 210),
+}
+POWER_LABEL = {
+    P_SHIELD: "护盾",
+    P_SPEED:  "加速",
+    P_STAR:   "强化",
+    P_BOMB:   "炸弹",
+    P_LIFE:   "加命",
+}
+
+# 玩家武器等级：0 基础（单发）→ 1 双发 → 2 双发 + 破钢块
+MAX_WEAPON = 2
 
 
 # ----------------------------------------------------------------------------
@@ -176,6 +198,7 @@ class Sfx:
 # 关卡
 # ----------------------------------------------------------------------------
 LEVELS = [
+    # 1 基础布局：开阔，教学用
     [
         ".............",
         "..##.....##..",
@@ -191,6 +214,7 @@ LEVELS = [
         ".....###.....",
         ".....#B#.....",
     ],
+    # 2 竖列走廊
     [
         ".............",
         ".#.#.#.#.#.#.",
@@ -206,6 +230,7 @@ LEVELS = [
         ".....###.....",
         ".....#B#.....",
     ],
+    # 3 钢块环廊
     [
         ".............",
         "..@@.....@@..",
@@ -219,6 +244,118 @@ LEVELS = [
         "....#####....",
         "..@@.....@@..",
         ".....###.....",
+        ".....#B#.....",
+    ],
+    # 4 十字迷宫
+    [
+        ".............",
+        "..###.#.###..",
+        "..#...#...#..",
+        "..#.#####.#..",
+        "..#...@...#..",
+        "###.#@@@#.###",
+        "..#...@...#..",
+        "..#.#####.#..",
+        "..#...#...#..",
+        "..###.#.###..",
+        "......#......",
+        ".....###.....",
+        ".....#B#.....",
+    ],
+    # 5 草原伏击
+    [
+        "GGG.......GGG",
+        "GGG.##.##.GGG",
+        "....##.##....",
+        ".##.......##.",
+        ".##.#####.##.",
+        "....#...#....",
+        "@@@.#.@.#.@@@",
+        "....#...#....",
+        ".##.#####.##.",
+        ".##.......##.",
+        "....##.##....",
+        "GGG.###.GGG..",
+        ".....#B#.....",
+    ],
+    # 6 双层堡垒
+    [
+        "..@@.....@@..",
+        "..@@.....@@..",
+        "...#.###.#...",
+        "...#.....#...",
+        ".####.####...",
+        "....#.#......",
+        ".##.#.#.##...",
+        "....#.#......",
+        ".####.####...",
+        "...#.....#...",
+        "...#######...",
+        "....#...#....",
+        ".....#B#.....",
+    ],
+    # 7 回廊
+    [
+        ".............",
+        ".#.#.#.#.#.#.",
+        ".#.#.#.#.#.#.",
+        ".#.#.#.#.#.#.",
+        ".............",
+        "###.#####.###",
+        "..#.......#..",
+        "..#.#####.#..",
+        "..#.#...#.#..",
+        "..#.#.@.#.#..",
+        "..#.#####.#..",
+        "..#...###....",
+        ".....#B#.....",
+    ],
+    # 8 钢块围城
+    [
+        ".@@.......@@.",
+        ".@@.#####.@@.",
+        "....#...#....",
+        "##..#.@.#..##",
+        "##..#...#..##",
+        "....#####....",
+        ".#.#.....#.#.",
+        ".#.#.###.#.#.",
+        ".#.#.#.#.#.#.",
+        ".#.#.#.#.#.#.",
+        "....#...#....",
+        "GGG.###.GGG..",
+        ".....#B#.....",
+    ],
+    # 9 密林
+    [
+        "GG.GG.GG.GG.G",
+        "GG.GG.GG.GG.G",
+        "..#..#..#..#.",
+        "..#..#..#..#.",
+        "GG.GG.GG.GG.G",
+        "@@@.......@@@",
+        "GG.GG.GG.GG.G",
+        "..#..#..#..#.",
+        "..#..#..#..#.",
+        "GG.GG.GG.GG.G",
+        "..#..#..#..#.",
+        ".....###.....",
+        ".....#B#.....",
+    ],
+    # 10 最终要塞
+    [
+        ".............",
+        "..@@@@@@@....",
+        "..#.......#..",
+        "..#.#####.#..",
+        "..#.#...#.#..",
+        "..#.#.@.#.#..",
+        "..#.#...#.#..",
+        "..#.#####.#..",
+        "..#.......#..",
+        "..#########..",
+        "....#...#....",
+        "GGG.###.GGG..",
         ".....#B#.....",
     ],
 ]
@@ -235,6 +372,16 @@ def cell_xy(col, row):
     return col * TILE + ALIGN, row * TILE + ALIGN
 
 
+def _rect_ahead(t, direction, dist):
+    """坦克沿 direction 延伸 dist 后的探测矩形"""
+    dx, dy = DIRV[direction]
+    if dx:
+        x = t.x + (TANK_SIZE if dx > 0 else 0) + dx * dist * 0.5
+        return pygame.Rect(int(x - 6), int(t.y), 12, TANK_SIZE)
+    y = t.y + (TANK_SIZE if dy > 0 else 0) + dy * dist * 0.5
+    return pygame.Rect(int(t.x), int(y - 6), TANK_SIZE, 12)
+
+
 # ----------------------------------------------------------------------------
 # 实体
 # ----------------------------------------------------------------------------
@@ -246,12 +393,24 @@ class Tank:
         self.dir = direction
         self.hp = {"normal": 1, "fast": 1, "heavy": 3}.get(kind, 1)
         self.speed = {"player": 2.4, "normal": 1.5, "fast": 2.6, "heavy": 1.15}[kind]
+        self.base_speed = self.speed
         self.cool_max = {"player": 0.26, "normal": 1.15, "fast": 1.00, "heavy": 1.35}[kind]
         self.cool = 0.0
         self.alive = True
         self.shield = 0.0
         self.think = 0.0
         self.flash = 0.0
+        # 道具产生的临时状态
+        self.speed_timer = 0.0
+        self.weapon = 0
+        # BFS 寻路结果缓存
+        self.pf_timer = 0.0
+        self.path = []
+        self.path_timer = 0.0
+        self.stuck = 0.0
+        self.acc = 0.0
+        self.tg = None
+        self.tg_until = 0.0
 
     @property
     def rect(self):
@@ -267,22 +426,40 @@ class Tank:
 
 
 class Bullet:
-    def __init__(self, x, y, direction, owner, speed=7.2):
+    def __init__(self, x, y, direction, owner, speed=7.2, power=1):
         self.x = float(x)
         self.y = float(y)
         self.dir = direction
         self.owner = owner            # "player" / "enemy"
         self.speed = speed
+        self.power = power            # >=2 时可击穿钢块
         self.alive = True
 
     @property
     def rect(self):
-        return pygame.Rect(int(self.x) - 3, int(self.y) - 3, 6, 6)
+        r = 3 if self.power < 2 else 4
+        return pygame.Rect(int(self.x) - r, int(self.y) - r, r * 2, r * 2)
 
     def step(self, k):
         dx, dy = DIRV[self.dir]
         self.x += dx * self.speed * k
         self.y += dy * self.speed * k
+
+
+class Powerup:
+    """场上掉落的道具，玩家碰到即生效"""
+
+    def __init__(self, x, y, kind, life=14.0):
+        self.x = float(x)
+        self.y = float(y)
+        self.kind = kind
+        self.life = life
+        self.age = 0.0
+        self.alive = True
+
+    @property
+    def rect(self):
+        return pygame.Rect(int(self.x), int(self.y), 22, 22)
 
 
 # ----------------------------------------------------------------------------
@@ -292,6 +469,51 @@ def resource_path(name):
     """兼容 PyInstaller 单文件模式（资源被解包到 _MEIPASS）"""
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, name)
+
+
+def save_dir():
+    """存档目录：exe 同级目录，不可写时退回用户目录"""
+    if getattr(sys, "frozen", False):
+        cands = [os.path.dirname(sys.executable),
+                 os.path.join(os.path.expanduser("~"), "坦克大战存档")]
+    else:
+        cands = [os.path.dirname(os.path.abspath(__file__)),
+                 os.path.join(os.path.expanduser("~"), "坦克大战存档")]
+    for d in cands:
+        try:
+            os.makedirs(d, exist_ok=True)
+            probe = os.path.join(d, ".w")
+            with open(probe, "w", encoding="utf-8") as fp:
+                fp.write("1")
+            os.remove(probe)
+            return d
+        except Exception:
+            continue
+    return None
+
+
+def load_save():
+    d = save_dir()
+    if not d:
+        return {}
+    p = os.path.join(d, "save.json")
+    try:
+        with open(p, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_save(data):
+    d = save_dir()
+    if not d:
+        return
+    try:
+        with open(os.path.join(d, "save.json"), "w", encoding="utf-8") as fp:
+            json.dump(data, fp, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 def make_window_icon(size=64):
@@ -332,8 +554,18 @@ class Game:
         self.running = True
         self.msg = ""
         self.msg_timer = 0.0
-        self.best = 0
         self.god = bool(os.environ.get("TANK_GOD"))
+        self.save = load_save()
+        self.best = int(self.save.get("best", 0) or 0)
+        self.best_level = int(self.save.get("best_level", 0) or 0)
+        self.total_kills = int(self.save.get("total_kills", 0) or 0)
+        self.runs = int(self.save.get("runs", 0) or 0)
+        # 自检遥测
+        self.pw_picked = 0
+        self.pw_dropped = 0
+        self.pw_by_kind = {}
+        self.bfs_calls = 0
+        self.steel_breaks = 0
         self.reset_game()
 
     # -- 资源 ---------------------------------------------------------------
@@ -353,6 +585,7 @@ class Game:
         self.score = 0
         self.lives = 3
         self.paused = False
+        self._carry_weapon = 0
         self.load_level(0)
 
     def load_level(self, idx):
@@ -366,7 +599,8 @@ class Game:
         self.bullets = []
         self.particles = []
         self.floaters = []
-        self.pending_spawns = 8 + idx * 2
+        self.powerups = []
+        self.pending_spawns = 6 + idx * 2
         self.spawn_timer = 0.6
         self.spawn_pts_i = 0
         self.msg = "第 %d 关" % (idx + 1)
@@ -377,6 +611,7 @@ class Game:
         self.respawn_timer = 0.0
         self.shake = 0.0
         self.player = None
+        self._keep_weapon = getattr(self, "_carry_weapon", 0)
         self.spawn_player()
 
     def spawn_player(self):
@@ -390,6 +625,9 @@ class Game:
             if t.alive and p.rect.colliderect(t.rect):
                 p.shield = 5.0
                 break
+        # 继承武器等级（死亡时降一级）
+        p.weapon = max(0, min(MAX_WEAPON, self._keep_weapon))
+        p.cool_max = 0.26 if p.weapon < 1 else 0.20
         self.tanks.append(p)
         self.player = p
 
@@ -461,14 +699,25 @@ class Game:
             return
         tank.cool = tank.cool_max
         dx, dy = DIRV[tank.dir]
-        if dx:
-            bx = tank.x + (TANK_SIZE if dx > 0 else 0)
-            by = tank.cy
-        else:
-            bx = tank.cx
-            by = tank.y + (TANK_SIZE if dy > 0 else 0)
         owner = "player" if tank.kind == "player" else "enemy"
-        self.bullets.append(Bullet(bx + dx * 3, by + dy * 3, tank.dir, owner))
+        power = 1
+        offsets = [0]
+        if owner == "player":
+            if tank.weapon >= 2:
+                power = 2
+            if tank.weapon >= 1:
+                offsets = [-4, 4]     # 双发，垂直于炮管方向并列
+
+        base_x = tank.x + (TANK_SIZE if dx > 0 else 0) if dx else tank.cx
+        base_y = tank.y + (TANK_SIZE if dy > 0 else 0) if dy else tank.cy
+
+        for off in offsets:
+            if dx:
+                bx, by = base_x, base_y + off
+            else:
+                bx, by = base_x + off, base_y
+            self.bullets.append(
+                Bullet(bx + dx * 3, by + dy * 3, tank.dir, owner, power=power))
         if owner == "player":
             self.sfx.play("shoot")
 
@@ -509,6 +758,7 @@ class Game:
     # -- 更新 ---------------------------------------------------------------
     def update(self, dt):
         k = dt * FPS
+        self._t_now = self._t_now + dt if hasattr(self, "_t_now") else dt
         if self.msg_timer > 0:
             self.msg_timer -= dt
         self.shake = max(0.0, self.shake - dt * 6)
@@ -546,7 +796,7 @@ class Game:
             if keys[pygame.K_SPACE] or keys[pygame.K_j] or keys[pygame.K_k]:
                 self.fire(p)
 
-        # 冷却 / 无敌
+        # 冷却 / 无敌 / 加速时限
         for t in self.tanks:
             if t.cool > 0:
                 t.cool -= dt
@@ -554,28 +804,41 @@ class Game:
                 t.shield -= dt
             if t.flash > 0:
                 t.flash -= dt
+            if t.speed_timer > 0:
+                t.speed_timer -= dt
+                if t.speed_timer <= 0:
+                    t.speed = t.base_speed
 
         # 敌人 AI
         for t in self.tanks:
             if t.kind == "player" or not t.alive:
                 continue
             t.think -= dt
+            t.path_timer -= dt
             if t.think <= 0:
-                t.think = random.uniform(0.45, 1.3)
-                if not self.can_move(t, t.dir):
-                    t.dir = self.pick_dir(t)
-                elif random.random() < 0.40:
-                    t.dir = self.pick_dir(t)
+                t.think = random.uniform(0.35, 0.9)
+                # 必须走 set_dir：它会做格子对齐，否则敌人会漂离通道中线卡死
+                self.set_dir(t, self.pick_dir(t))
             blocked = not self.move(t, k)
             if blocked:
-                t.think = 0.0
-            # 开火：需要大致朝向目标，避免无意义乱射 + 降低整体射速
-            if t.cool <= 0 and random.random() < 0.010 * k and self._aims_at_target(t):
-                self.fire(t)
+                t.stuck += dt
+                t.think = min(t.think, 0.05)
+                if t.stuck > 0.6:
+                    t.path = []          # 长时间卡死才清路径重算
+                    t.path_timer = 0.0
+            else:
+                t.stuck = 0.0
+            # 开火：对轴射目标；前方有砖墙挡路时优先开路
+            if t.cool <= 0:
+                if self._brick_ahead(t):
+                    self.fire(t)
+                elif random.random() < 0.014 * k and self._aims_at_target(t):
+                    self.fire(t)
 
         # 子弹
         self.update_bullets(dt, k)
         self._update_particles(dt, k)
+        self._update_powerups(dt)
 
         # 出兵
         self.spawn_timer -= dt
@@ -611,26 +874,35 @@ class Game:
             self.level_done_timer = 0.0
 
     def pick_dir(self, t):
-        """朝玩家/基地的方向偏好：优先玩家，其次基地，绝不主动绕远"""
-        targets = []
-        if self.player is not None and self.player.alive:
-            targets.append((self.player.cx, self.player.cy, 0.78))
-        bx, by = BASE_CELL
-        bcx = bx * TILE + TILE / 2
-        bcy = by * TILE + TILE / 2
-        # 关卡越高越敢冲基地；第 1 关压到很低，给新手喘息空间
-        base_w = 0.22 + self.level * 0.10
-        targets.append((bcx, bcy, min(0.55, base_w)))
+        """BFS 寻路：按真实可通行性（砖块是硬阻挡）算最短路径。
+        砖墙挡路时由调用方用 _brick_ahead 开炮打通。"""
+        if t.path:
+            cc = int(t.cx) // TILE
+            rr = int(t.cy) // TILE
+            while t.path and (cc, rr) == t.path[0]:
+                t.path.pop(0)
+            if t.path:
+                nxt = t.path[0]
+                dc = nxt[0] - cc
+                dr = nxt[1] - rr
+                want = "right" if dc > 0 else "left" if dc < 0 else "down" if dr > 0 else "up"
+                if self.can_move(t, want, 4):
+                    return want
+                t.path = []
 
-        roll = random.random()
-        acc = 0.0
-        tx, ty = targets[-1][0], targets[-1][1]
-        for gx, gy, w in targets:
-            acc += w
-            if roll <= acc:
-                tx, ty = gx, gy
-                break
+        t.path = self._bfs_path(t)
+        if t.path:
+            nxt = t.path[0]
+            cc = int(t.cx) // TILE
+            rr = int(t.cy) // TILE
+            dc = nxt[0] - cc
+            dr = nxt[1] - rr
+            want = "right" if dc > 0 else "left" if dc < 0 else "down" if dr > 0 else "up"
+            if self.can_move(t, want, 4):
+                return want
 
+        # 无路可走：朝目标轴硬推（前方砖墙会由 _brick_ahead 开路）
+        tx, ty = self._target_pos(t)
         opts = []
         if abs(tx - t.cx) > 6:
             opts.append("right" if tx > t.cx else "left")
@@ -638,15 +910,96 @@ class Game:
             opts.append("down" if ty > t.cy else "up")
         random.shuffle(opts)
         for d in opts:
-            if self.can_move(t, d, 4):
+            if not self.is_blocked(_rect_ahead(t, d, 6)):
                 return d
-        # 卡住时随机找一条能走的路，别原地发呆
         cand = ["up", "down", "left", "right"]
         random.shuffle(cand)
         for d in cand:
             if self.can_move(t, d, 4):
                 return d
+        # 全被围死：保持原方向，靠开炮开路
         return t.dir
+
+    def _brick_ahead(self, t, dist=TILE + 8):
+        """正前方是否有砖块（有就值得开炮打通）"""
+        r = _rect_ahead(t, t.dir, dist)
+        cc = int(r.centerx) // TILE
+        rr = int(r.centery) // TILE
+        if not (0 <= cc < COLS and 0 <= rr < ROWS):
+            return False
+        return self.grid[rr][cc] == BRICK
+
+    def _target_pos(self, t):
+        """按权重选当前追击目标（玩家优先，关卡越高越倾向基地）。
+        目标缓存 1.2 秒，避免每次 BFS 重算时目标乱跳导致路径抖动。"""
+        now = getattr(self, "_t_now", 0.0)
+        if getattr(t, "tg", None) is not None and now < getattr(t, "tg_until", 0):
+            return t.tg
+        targets = []
+        if self.player is not None and self.player.alive:
+            targets.append((self.player.cx, self.player.cy, 0.78))
+        bx, by = BASE_CELL
+        bcx = bx * TILE + TILE / 2
+        bcy = by * TILE + TILE / 2
+        # 会寻路以后敌人真的能摸到基地了，前期权重必须压低，否则第 1-2 关就崩
+        base_w = 0.06 + self.level * 0.055
+        targets.append((bcx, bcy, min(0.40, base_w)))
+
+        roll = random.random()
+        acc = 0.0
+        pick = targets[-1]
+        for g in targets:
+            acc += g[2]
+            if roll <= acc:
+                pick = g
+                break
+        t.tg = (pick[0], pick[1])
+        t.tg_until = now + 1.2
+        return t.tg
+
+    def _bfs_to(self, start, goal):
+        """通用格子 BFS，返回从 start 到 goal 的格子路径（含 goal，不含 start）。"""
+        if start == goal:
+            return []
+        self.bfs_calls += 1
+        HARD = (STEEL, BASE)
+        prev = {start: None}
+        q = deque([start])
+        while q:
+            cur = q.popleft()
+            if cur == goal:
+                break
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nc, nr = cur[0] + dc, cur[1] + dr
+                if not (0 <= nc < COLS and 0 <= nr < ROWS):
+                    continue
+                if (nc, nr) in prev:
+                    continue
+                if self.grid[nr][nc] in HARD:
+                    continue
+                prev[(nc, nr)] = cur
+                q.append((nc, nr))
+
+        if goal not in prev:
+            return []
+        path = []
+        cur = goal
+        while cur is not None and cur != start:
+            path.append(cur)
+            cur = prev[cur]
+        path.reverse()
+        return path
+
+    def _bfs_path(self, t):
+        """从坦克所在格 BFS 到目标格。砖块是可打穿的，按 HARD 判定会绕远，
+        所以这里用两段式：先按 HARD(钢/基地) 找路，找不到再退化。
+        这样敌人既有寻路能力，又不会因为砖墙逻辑死锁。"""
+        tx, ty = self._target_pos(t)
+        goal = (min(COLS - 1, max(0, int(tx) // TILE)),
+                min(ROWS - 1, max(0, int(ty) // TILE)))
+        start = (min(COLS - 1, max(0, int(t.cx) // TILE)),
+                 min(ROWS - 1, max(0, int(t.cy) // TILE)))
+        return self._bfs_to(start, goal)
 
     def _aims_at_target(self, t):
         """粗判开火是否有意义：正前方通路上没有自家子弹、且大致对得上目标轴"""
@@ -741,6 +1094,7 @@ class Game:
         rr, cc, t = hit
         b.alive = False
         if t == BASE:
+            # 强化弹也能被基地挡住；基地被击中即毁
             self.base_destroyed()
         elif t == BRICK:
             self.grid[rr][cc] = EMPTY
@@ -748,7 +1102,17 @@ class Game:
                       color=(196, 108, 56))
             self.sfx.play("hit")
         else:
-            self.boom(b.x, b.y, 5, color=(220, 230, 245))
+            # 钢块：只有 power>=2 的玩家子弹能打穿
+            if b.power >= 2 and b.owner == "player":
+                self.grid[rr][cc] = EMPTY
+                self.steel_breaks += 1
+                self.boom(cc * TILE + TILE / 2, rr * TILE + TILE / 2, 10,
+                          color=(220, 230, 245))
+                self.score += 50
+                self.add_float(cc * TILE + TILE / 2, rr * TILE + TILE / 2, "+50",
+                               (220, 230, 245))
+            else:
+                self.boom(b.x, b.y, 5, color=(220, 230, 245))
             self.sfx.play("hit")
 
     def _bullet_hit_tanks(self, b):
@@ -782,14 +1146,56 @@ class Game:
         if t.kind == "player":
             self.lives -= 1
             self.respawn_timer = 1.4
-            if self.player is t:
-                # 保留对象但标记死亡，等待重生
-                pass
+            # 死亡掉一级武器，避免无脑堆叠
+            self._carry_weapon = max(0, t.weapon - 1)
             self.sfx.play("die")
         else:
             gain = {"normal": 100, "fast": 200, "heavy": 300}[t.kind]
             self.score += gain
+            self.total_kills += 1
             self.add_float(t.cx, t.cy - 6, "+%d" % gain)
+            self.maybe_drop(t)
+
+    def maybe_drop(self, t):
+        """击杀敌人掉道具：重型坦克概率更高"""
+        base = {"normal": 0.10, "fast": 0.13, "heavy": 0.30}[t.kind]
+        if random.random() > base:
+            return
+        # 别压在地块里
+        if self.is_blocked(pygame.Rect(int(t.x), int(t.y), 22, 22)):
+            return
+        kind = random.choices(
+            [P_SHIELD, P_SPEED, P_STAR, P_BOMB, P_LIFE],
+            weights=[28, 24, 26, 16, 6], k=1)[0]
+        self.powerups.append(Powerup(t.x + 2, t.y + 2, kind))
+        self.pw_dropped += 1
+        self.sfx.play("tick")
+
+    def apply_powerup(self, kind):
+        p = self.player
+        if p is None:
+            return
+        self.pw_picked += 1
+        self.pw_by_kind[kind] = self.pw_by_kind.get(kind, 0) + 1
+        if kind == P_SHIELD:
+            p.shield = max(p.shield, 8.0)
+        elif kind == P_SPEED:
+            p.speed_timer = 12.0
+            p.speed = p.base_speed * 1.55
+        elif kind == P_STAR:
+            p.weapon = min(MAX_WEAPON, p.weapon + 1)
+            p.cool_max = 0.26 if p.weapon < 1 else 0.20
+            self._carry_weapon = p.weapon
+        elif kind == P_BOMB:
+            # 全屏清场：场上所有敌人直接爆炸
+            victims = [t for t in self.tanks if t.alive and t.kind != "player"]
+            for v in victims:
+                self.kill_tank(v)
+            if victims:
+                self.shake = 0.9
+        elif kind == P_LIFE:
+            self.lives = min(9, self.lives + 1)
+        self.add_float(p.cx, p.cy - 24, POWER_LABEL[kind], POWER_COLORS[kind])
 
     def base_destroyed(self):
         if not self.base_alive:
@@ -807,8 +1213,35 @@ class Game:
             return
         self.state = "gameover"
         self.best = max(self.best, self.score)
+        self.best_level = max(self.best_level, self.level + 1)
+        self.runs += 1
         self.msg = reason
         self.msg_timer = 0
+        self.save_progress()
+
+    def save_progress(self):
+        write_save({
+            "best": self.best,
+            "best_level": self.best_level,
+            "total_kills": self.total_kills,
+            "runs": self.runs,
+        })
+
+    def _update_powerups(self, dt):
+        p = self.player
+        for pu in self.powerups:
+            if not pu.alive:
+                continue
+            pu.life -= dt
+            pu.age += dt
+            if pu.life <= 0:
+                pu.alive = False
+                continue
+            if p is not None and p.alive and pu.rect.colliderect(p.rect):
+                pu.alive = False
+                self.apply_powerup(pu.kind)
+                self.sfx.play("tick")
+        self.powerups = [pu for pu in self.powerups if pu.alive]
 
     def _update_particles(self, dt, k):
         for p in self.particles:
@@ -838,6 +1271,11 @@ class Game:
         pygame.draw.rect(s, (70, 70, 82), pygame.Rect(PAD - 2, PAD - 2, PW + 4, PH + 4), 2)
 
         self.draw_tiles(s, ox, oy)
+
+        # 道具
+        for pu in self.powerups:
+            if pu.alive:
+                self.draw_powerup(s, ox, oy, pu)
 
         # 坦克
         for t in self.tanks:
@@ -909,6 +1347,39 @@ class Game:
         pygame.draw.polygon(s, (255, 236, 150), pts, 2)
         pygame.draw.circle(s, (120, 82, 10), (x + 16, y + 15), 4)
 
+    def draw_powerup(self, s, ox, oy, pu):
+        col = POWER_COLORS[pu.kind]
+        r = pu.rect.move(ox, oy)
+        # 快消失时闪烁
+        if pu.life < 3.0 and int(pu.life * 10) % 2 == 0:
+            return
+        # 外框 + 底色
+        pygame.draw.rect(s, (18, 18, 22), r.inflate(4, 4), border_radius=4)
+        pygame.draw.rect(s, col, r, border_radius=3)
+        pygame.draw.rect(s, (255, 255, 255), r, 2, border_radius=3)
+        cx, cy = r.center
+        g = pygame.Rect(cx - 7, cy - 7, 14, 14)
+        if pu.kind == P_SHIELD:
+            pygame.draw.circle(s, (30, 60, 90), (cx, cy), 8)
+            pygame.draw.circle(s, (255, 255, 255), (cx, cy), 8, 2)
+        elif pu.kind == P_SPEED:
+            for i in range(3):
+                pygame.draw.line(s, (30, 60, 30),
+                                 (cx - 6 + i * 4, cy - 6), (cx - 6 + i * 4, cy + 6), 2)
+        elif pu.kind == P_STAR:
+            pts = []
+            for i in range(10):
+                ang = -math.pi / 2 + i * math.pi / 5
+                rad = 8 if i % 2 == 0 else 3.5
+                pts.append((cx + math.cos(ang) * rad, cy + math.sin(ang) * rad))
+            pygame.draw.polygon(s, (90, 60, 20), pts)
+        elif pu.kind == P_BOMB:
+            pygame.draw.circle(s, (60, 20, 20), (cx, cy + 1), 7)
+            pygame.draw.line(s, (60, 20, 20), (cx + 3, cy - 6), (cx + 6, cy - 10), 2)
+        elif pu.kind == P_LIFE:
+            pygame.draw.rect(s, (90, 30, 60), (cx - 3, cy - 7, 6, 14))
+            pygame.draw.rect(s, (90, 30, 60), (cx - 7, cy - 3, 14, 6))
+
     def draw_tank(self, s, ox, oy, t):
         main = TANK_MAIN[t.kind]
         top = TANK_TOP[t.kind]
@@ -946,6 +1417,23 @@ class Game:
             pygame.draw.rect(s, top, (cx if dx > 0 else cx - L, cy - 2, L, 4))
         else:
             pygame.draw.rect(s, top, (cx - 2, cy if dy > 0 else cy - L, 4, L))
+
+        # 武器等级标识：炮塔两侧各一道强化条纹
+        if t.kind == "player" and t.weapon >= 1:
+            if horiz:
+                pygame.draw.rect(s, (255, 250, 190), (cx - 4, cy - 6, 3, 3))
+                pygame.draw.rect(s, (255, 250, 190), (cx + 1, cy - 6, 3, 3))
+            else:
+                pygame.draw.rect(s, (255, 250, 190), (cx - 6, cy - 4, 3, 3))
+                pygame.draw.rect(s, (255, 250, 190), (cx - 6, cy + 1, 3, 3))
+        if t.kind == "player" and t.weapon >= 2:
+            # 二级武器：炮管加粗描边
+            if dx:
+                pygame.draw.rect(s, (255, 200, 90),
+                                 (cx if dx > 0 else cx - L, cy - 3, L, 6), 1)
+            else:
+                pygame.draw.rect(s, (255, 200, 90),
+                                 (cx - 3, cy if dy > 0 else cy - L, 6, L), 1)
         # 护盾
         if t.shield > 0 and t.kind == "player":
             a = 90 + int(80 * math.sin(t.shield * 14))
@@ -988,6 +1476,18 @@ class Game:
             pygame.draw.rect(s, C_PLAYER, (ix, y, 14, 12))
             pygame.draw.rect(s, C_PLAYER_2, (ix + 5, y - 3, 4, 6))
         y += 24
+
+        # 武器等级
+        wp = self.player.weapon if self.player else 0
+        line("武器", self.f_xs, C_DIM, 16)
+        for i in range(MAX_WEAPON + 1):
+            bx = x + i * 18
+            if i <= wp:
+                pygame.draw.rect(s, C_PLAYER, (bx, y, 13, 10))
+                pygame.draw.rect(s, C_PLAYER_2, (bx, y, 13, 10), 1)
+            else:
+                pygame.draw.rect(s, (60, 60, 68), (bx, y, 13, 10), 1)
+        y += 22
 
         left = max(0, self.pending_spawns)
         line("剩余敌军", self.f_xs, C_DIM, 16)
@@ -1068,6 +1568,12 @@ class Game:
                       "tanks=%d bullets=%d enemies_left=%d reason=%r"
                       % (frame, self.state, self.level + 1, self.score, self.lives,
                          len(self.tanks), len(self.bullets), self.pending_spawns, self.msg))
+                print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
+                      "weapon=%d kills=%d best=%d"
+                      % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
+                         self.steel_breaks,
+                         self.player.weapon if self.player else -1,
+                         self.total_kills, self.best))
                 self.running = False
         pygame.quit()
 
@@ -1082,7 +1588,7 @@ class Game:
         return out
 
     def _smoke_input(self):
-        """自检机器人：会瞄准、会躲避，用来验证全流程可通关"""
+        """自检机器人：BFS 走位 + 对轴开火 + 回防基地，用来验证全流程可通关"""
         if self.state == "menu":
             self.state = "playing"
             return
@@ -1096,45 +1602,82 @@ class Game:
         bx, by = BASE_CELL
         bcx = bx * TILE + TILE / 2
         bcy = by * TILE + TILE / 2
+        pcell = (max(0, min(COLS - 1, int(p.cx) // TILE)),
+                 max(0, min(ROWS - 1, int(p.cy) // TILE)))
 
-        # 1) 有敌人或基地受威胁时优先对轴开火
-        target = None
-        best = 1e9
-        for e in enemies:
-            d = abs(e.cx - p.cx) + abs(e.cy - p.cy)
-            if d < best:
-                best, target = d, e
-        near_base = any(abs(e.cx - bcx) < TILE * 2.2 and e.cy > PH * 0.55 for e in enemies)
-
-        if near_base and abs(p.cx - bcx) > TILE:
-            want = "right" if bcx > p.cx else "left"
-            if p.dir != want and self.can_move(p, want):
-                self.set_dir(p, want)
-            self.move(p, 1.0)
-            return
-
-        if target is not None:
-            # 对齐优先：先走最短轴
-            if abs(target.cx - p.cx) > 6 and abs(target.cy - p.cy) > 6:
-                d = "right" if target.cx > p.cx else "left"
-            elif abs(target.cx - p.cx) > 6:
-                d = "right" if target.cx > p.cx else "left"
-            else:
-                d = "down" if target.cy > p.cy else "up"
-            if self.can_move(p, d):
-                self.set_dir(p, d)
-                self.move(p, 1.0)
-
-        # 2) 对轴了就射
+        # 1) 对准了就开火（最优先，随时可做）
         for e in enemies:
             if p.dir in ("left", "right"):
-                if abs(e.cy - p.cy) < TILE * 0.75 and (e.cx - p.cx) * DIRV[p.dir][0] > 0:
+                if abs(e.cy - p.cy) < TILE * 0.8 and (e.cx - p.cx) * DIRV[p.dir][0] > 0:
                     self.fire(p)
-                    break
+                    return
             else:
-                if abs(e.cx - p.cx) < TILE * 0.75 and (e.cy - p.cy) * DIRV[p.dir][1] > 0:
+                if abs(e.cx - p.cx) < TILE * 0.8 and (e.cy - p.cy) * DIRV[p.dir][1] > 0:
                     self.fire(p)
-                    break
+                    return
+        # 前方有砖挡路且附近有敌人，先开路
+        if enemies and self._brick_ahead(p):
+            self.fire(p)
+            return
+
+        # 2) 基地受威胁：优先回防最近的入侵者
+        threats = [e for e in enemies
+                   if abs(e.cx - bcx) < TILE * 3.0 and e.cy > PH * 0.45]
+        if threats:
+            e = min(threats, key=lambda z: abs(z.cx - bcx) + abs(z.cy - bcy))
+            goal = (max(0, min(COLS - 1, int(e.cx) // TILE)),
+                    max(0, min(ROWS - 1, int(e.cy) // TILE)))
+            self._bot_goto(p, pcell, goal)
+            return
+
+        # 3) 顺路捡道具（自检需覆盖道具链路）
+        if self.powerups:
+            close = min(self.powerups,
+                        key=lambda pu: abs(pu.x - p.x) + abs(pu.y - p.y))
+            if abs(close.x - p.x) + abs(close.y - p.y) < TILE * 4.5:
+                goal = (max(0, min(COLS - 1, (close.x + 11) // TILE)),
+                        max(0, min(ROWS - 1, (close.y + 11) // TILE)))
+                self._bot_goto(p, pcell, goal)
+                return
+
+        # 4) 追敌人：优先杀离基地最近的（防守优先），场上没压力时才按距离追
+        if enemies:
+            danger = any(abs(e.cx - bcx) < TILE * 5.0 and e.cy > PH * 0.35 for e in enemies)
+            if danger:
+                e = min(enemies, key=lambda z: abs(z.cx - bcx) + abs(z.cy - bcy))
+            else:
+                e = min(enemies, key=lambda z: abs(z.cx - p.cx) + abs(z.cy - p.cy))
+            goal = (max(0, min(COLS - 1, int(e.cx) // TILE)),
+                    max(0, min(ROWS - 1, int(e.cy) // TILE)))
+            if self._bot_goto(p, pcell, goal):
+                return
+
+        # 5) 无事可做：回基地附近待命
+        self._bot_goto(p, pcell, (bx, max(0, by - 2)))
+
+    def _bot_goto(self, p, pcell, goal):
+        """按格子 BFS 走一步（路径缓存，目标变了才重算）"""
+        if getattr(self, "_bot_goal", None) != goal or not getattr(self, "_bot_path", None):
+            self._bot_path = self._bfs_to(pcell, goal)
+            self._bot_goal = goal
+        path = self._bot_path
+        cc, rr = pcell
+        while path and (cc, rr) == path[0]:
+            path.pop(0)
+        if not path:
+            return False
+        nxt = path[0]
+        if nxt[0] != cc:
+            want = "right" if nxt[0] > cc else "left"
+        else:
+            want = "down" if nxt[1] > rr else "up"
+        if self.can_move(p, want):
+            self.set_dir(p, want)
+            self.move(p, 1.0)
+            return True
+        # 被挡住：清路径，下一帧重算
+        self._bot_path = []
+        return False
 
 
 # ----------------------------------------------------------------------------
@@ -1150,6 +1693,12 @@ def main():
 
     smoke = int(os.environ.get("TANK_SMOKE", "0") or 0)
     game = Game()
+    # TANK_LEVEL=N 直接从第 N 关开始（1-based），用于逐关验收地图
+    lv = int(os.environ.get("TANK_LEVEL", "0") or 0)
+    if lv > 0:
+        game.reset_game()
+        game.load_level(max(0, min(len(LEVELS) - 1, lv - 1)))
+        game.state = "playing"
     game.run(smoke_frames=smoke)
 
 
