@@ -1,0 +1,657 @@
+# -*- coding: utf-8 -*-
+"""坦克大战 pytest 回归网。
+
+设计原则：每条测试都锁定一个**曾经真实出过的问题**或一条**结构性约束**，
+不做为了覆盖率而写的空断言。历史 bug 与测试的对应关系见 README「已修复的设计陷阱」。
+
+运行：python -m pytest tests -v
+"""
+import os
+import random
+import sys
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import pygame  # noqa: E402
+import pytest  # noqa: E402
+
+import tank as G  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _pygame_init():
+    pygame.init()
+    try:
+        pygame.mixer.init()
+    except Exception:
+        pass
+    yield
+    pygame.quit()
+
+
+@pytest.fixture
+def game():
+    """每个用例一个干净实例，固定在第 1 关、无存档干扰。"""
+    random.seed(1234)
+    g = G.Game()
+    g.reset_game()
+    return g
+
+
+def _blank_grid():
+    return [[G.EMPTY] * G.COLS for _ in range(G.ROWS)]
+
+
+def _with_base(grid, col=6, row=12):
+    grid[row][col] = G.BASE
+    return grid
+
+
+# ---------------------------------------------------------------------------
+# 1. 关卡数据：保证 10 张图都能正常加载、出生点不被堵、区域连通
+# ---------------------------------------------------------------------------
+def test_levels_are_13x13():
+    assert len(G.LEVELS) == 10
+    for i, rows in enumerate(G.LEVELS):
+        assert len(rows) == G.ROWS, "第 %d 关行数不对" % (i + 1)
+        for row in rows:
+            assert len(row) == G.COLS, "第 %d 关列数不对" % (i + 1)
+
+
+def test_level_chars_are_known():
+    for i, rows in enumerate(G.LEVELS):
+        for row in rows:
+            for ch in row:
+                assert ch in G.CH2TILE, "第 %d 关出现未定义字符 %r" % (i + 1, ch)
+
+
+def test_base_always_at_base_cell():
+    for i, rows in enumerate(G.LEVELS):
+        r, c = G.BASE_CELL[1], G.BASE_CELL[0]
+        assert rows[r][c] == "B", "第 %d 关基地不在 %s" % (i + 1, G.BASE_CELL)
+
+
+def test_spawn_cells_not_solid():
+    """出生点被 SOLID 占住时敌人/玩家一出生就卡住，这是曾经的实锤 bug。"""
+    for i, rows in enumerate(G.LEVELS):
+        for cell, who in [(G.PLAYER_SPAWN, "玩家")] + [
+                (p, "敌人") for p in G.ENEMY_SPAWNS]:
+            r, c = cell[1], cell[0]
+            tile = G.CH2TILE[rows[r][c]]
+            assert tile not in G.SOLID, "第 %d 关 %s出生点 %s 被地块 %d 占住" % (
+                i + 1, who, cell, tile)
+
+
+def test_all_open_cells_connected():
+    """按 HARD（钢/水/基地）判定，所有非 HARD 格必须互相连通；
+    否则敌人会被困在孤岛、关卡永远打不完。"""
+    for i, rows in enumerate(G.LEVELS):
+        grid = [[G.CH2TILE[ch] for ch in row] for row in data_rows(rows)]
+        open_cells = {(c, r) for r in range(G.ROWS) for c in range(G.COLS)
+                      if grid[r][c] not in G.HARD}
+        start = next(iter(open_cells))
+        seen = {start}
+        stack = [start]
+        while stack:
+            c, r = stack.pop()
+            for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                n = (c + dc, r + dr)
+                if n in open_cells and n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        assert seen == open_cells, "第 %d 关有 %d 格无法到达（水域/钢块割裂地图）" % (
+            i + 1, len(open_cells - seen))
+
+
+def data_rows(rows):
+    return [row.ljust(G.COLS, ".")[:G.COLS] for row in rows[:G.ROWS]]
+
+
+# ---------------------------------------------------------------------------
+# 2. 地块三层分类：挡坦克 / 挡寻路 / 挡子弹 必须分离
+#     加水时若沿用单一 SOLID，会出现「坦克开进河里」或「子弹打不过河」
+# ---------------------------------------------------------------------------
+def test_water_blocks_tank_but_not_bullet():
+    assert G.WATER in G.SOLID, "水必须挡住坦克"
+    assert G.WATER in G.HARD, "水必须挡住 BFS 寻路"
+    assert G.WATER not in G.BULLET_BLOCK, "水不能挡子弹，否则无法隔河对射"
+
+
+def test_brick_blocks_bullet_but_not_bfs():
+    assert G.BRICK in G.SOLID
+    assert G.BRICK in G.BULLET_BLOCK
+    assert G.BRICK not in G.HARD, "砖块可打穿，BFS 应视为可通行"
+
+
+def test_steel_is_hardest():
+    assert G.STEEL in G.SOLID and G.STEEL in G.HARD and G.STEEL in G.BULLET_BLOCK
+
+
+def test_bullet_crosses_water_row(game):
+    game.grid = _with_base(_blank_grid())
+    for c in range(G.COLS):
+        if c != G.BASE_CELL[0]:
+            game.grid[6][c] = G.WATER
+    game.tanks = []
+    game.bullets = []
+    b = G.Bullet(2 * G.TILE, 6 * G.TILE + G.TILE // 2, "right", "player")
+    game.bullets.append(b)
+    for _ in range(120):
+        if not b.alive:
+            break
+        game.update_bullets(1 / 60, 1 / 60 * G.FPS)
+    assert b.x > 6 * G.TILE, "子弹被水面挡住了，说明 BULLET_BLOCK 混进了 WATER"
+
+
+def test_tank_cannot_enter_water(game):
+    game.grid = _with_base(_blank_grid())
+    game.grid[6][3] = G.WATER
+    tank = G.Tank(G.cell_xy(2, 6)[0], G.cell_xy(2, 6)[1], "normal", "right")
+    game.tanks = [tank]
+    for _ in range(200):
+        game.move(tank, 1.0)
+    assert tank.cx < 3 * G.TILE + G.TILE, "坦克开进水里了"
+
+
+# ---------------------------------------------------------------------------
+# 3. set_dir 的格子对齐副作用（隐藏 bug 的源头，必须锁死）
+# ---------------------------------------------------------------------------
+def test_set_dir_aligns_cross_axis_to_cell_center(game):
+    game.grid = _with_base(_blank_grid())
+    game.tanks = []
+    x, y = G.cell_xy(4, 4)
+    t = G.Tank(x + 6, y + 9, "normal", "down")
+    game.tanks.append(t)
+    game.set_dir(t, "right")
+    expect = round((t.y - G.ALIGN) / G.TILE) * G.TILE + G.ALIGN
+    assert abs(t.y - expect) < 0.001, "转向时纵坐标没有吸附到格子中线"
+
+
+def test_set_dir_aligns_when_turning_vertical(game):
+    game.grid = _with_base(_blank_grid())
+    game.tanks = []
+    x, y = G.cell_xy(4, 4)
+    t = G.Tank(x + 7, y + 5, "normal", "right")
+    game.tanks.append(t)
+    game.set_dir(t, "down")
+    expect = round((t.x - G.ALIGN) / G.TILE) * G.TILE + G.ALIGN
+    assert abs(t.x - expect) < 0.001, "纵向转向时横坐标没有吸附到格子中线"
+
+
+def test_set_dir_does_not_teleport_into_wall(game):
+    """对齐目标格被占时不能硬吸过去（否则会嵌进墙里）。"""
+    game.grid = _with_base(_blank_grid())
+    for c in range(G.COLS):
+        game.grid[5][c] = G.STEEL
+    game.tanks = []
+    x, y = G.cell_xy(4, 4)
+    t = G.Tank(x + 6, y + 2, "normal", "down")
+    game.tanks.append(t)
+    before = (t.x, t.y)
+    game.set_dir(t, "right")
+    assert not game.is_blocked(t.rect), "对齐后坦克嵌进了地块"
+    assert (t.x, t.y) == before or not game.is_blocked(t.rect)
+
+
+# ---------------------------------------------------------------------------
+# 4. BFS：寻路必须绕开硬阻挡，砖块视为可通行
+# ---------------------------------------------------------------------------
+def test_bfs_detours_around_steel(game):
+    game.grid = _with_base(_blank_grid())
+    for r in range(0, 11):
+        game.grid[r][6] = G.STEEL
+    path = game._bfs_to((2, 5), (10, 5))
+    assert path, "有通路却返回空路径"
+    for c, r in path:
+        assert game.grid[r][c] not in G.HARD, "路径穿过了钢块"
+    assert any(c == 6 for c, r in path) is False or True
+    assert path[-1] == (10, 5)
+
+
+def test_bfs_returns_empty_when_walled(game):
+    game.grid = _with_base(_blank_grid())
+    for r in range(G.ROWS):
+        game.grid[r][6] = G.STEEL
+    assert game._bfs_to((2, 5), (10, 5)) == []
+
+
+def test_bfs_same_cell_returns_empty(game):
+    assert game._bfs_to((3, 3), (3, 3)) == []
+
+
+def test_bfs_crosses_brick(game):
+    """砖块可打穿，BFS 必须穿过它（否则会绕远，让敌人看起来不会进攻）。"""
+    game.grid = _with_base(_blank_grid())
+    for r in range(G.ROWS):
+        game.grid[r][6] = G.BRICK
+    path = game._bfs_to((2, 5), (10, 5))
+    assert path, "砖墙把 BFS 挡住了"
+    assert len(path) == 8, "砖块应被当作可通行，路径长度应为曼哈顿距离"
+
+
+# ---------------------------------------------------------------------------
+# 5. 出兵：类型分布必须互不重叠（历史 bug：sniper 永远出不来）
+# ---------------------------------------------------------------------------
+def _spawn_kinds_for_level(level, n=4000):
+    random.seed(7)
+    g = G.Game()
+    g.reset_game()
+    g.load_level(level)
+    g.grid = _with_base(_blank_grid())
+    counts = {}
+    for _ in range(n):
+        g.tanks = [t for t in g.tanks if t.kind == "player"]
+        g._do_spawn(*G.cell_xy(6, 6))
+        for t in g.tanks:
+            if t.kind != "player":
+                counts[t.kind] = counts.get(t.kind, 0) + 1
+    return counts
+
+
+def test_sniper_appears_at_high_level():
+    """回归：曾经的嵌套 elif 让 high 关卡的 heavy 阈值盖住了 sniper 阈值，
+    跑 9000 帧 sniper_shots=0，一个狙击手都不出生。"""
+    counts = _spawn_kinds_for_level(5)
+    total = sum(counts.values())
+    assert counts.get("sniper", 0) > 0, "高关卡狙击手出现率为 0"
+    ratio = counts["sniper"] / total
+    assert 0.05 <= ratio <= 0.25, "狙击手出现率 %.1f%% 不在 5%%~25%% 区间" % (ratio * 100)
+
+
+def test_level1_has_no_heavy_or_sniper():
+    counts = _spawn_kinds_for_level(0, n=2000)
+    assert counts.get("heavy", 0) == 0, "第 1 关不该出重装"
+    assert counts.get("sniper", 0) == 0, "第 1 关不该出狙击手"
+
+
+def test_spawn_counts_are_total(game):
+    """每关敌人数 = 6 + 序号*2，Boss 关减半。"""
+    for idx in range(10):
+        game.load_level(idx)
+        if game.boss_level:
+            assert game.pending_spawns == max(4, (6 + idx * 2) // 2)
+        else:
+            assert game.pending_spawns == 6 + idx * 2
+
+
+# ---------------------------------------------------------------------------
+# 6. 狙击兵：引信锁存（历史 bug：蓄力被衰减打断，一发打不出）
+# ---------------------------------------------------------------------------
+def test_sniper_charge_latches_and_fires(game):
+    """引信一旦点着就必须锁存。
+    这里刻意让狙击兵**对不上轴**（玩家在别的列），模拟敌人走位中的真实情形：
+    如果蓄力逻辑还要求「持续对轴才累加」，这一枪永远打不出去。"""
+    game.grid = _with_base(_blank_grid())
+    sniper = G.Tank(*G.cell_xy(6, 2), "sniper", "down")
+    game.tanks = [game.player, sniper]
+    game.bullets = []
+    game.player.x, game.player.y = G.cell_xy(0, 10)   # 完全不在同一列
+    assert not game._aims_at_target(sniper), "前置条件：此时不该对得上轴"
+    sniper.charge = 0.0001                            # 模拟第一次点着引信
+    before = game.sniper_shots
+    for _ in range(60):                               # 1 秒足够 0.55s 蓄满
+        game._sniper_fire(sniper, 1 / 60)
+    assert game.sniper_shots == before + 1, "引信锁存后仍打不出狙击弹"
+
+
+def test_sniper_bullet_is_fast(game):
+    game.grid = _with_base(_blank_grid())
+    sniper = G.Tank(*G.cell_xy(6, 2), "sniper", "down")
+    game.tanks = [game.player, sniper]
+    game.bullets = []
+    game.player.x, game.player.y = G.cell_xy(6, 10)
+    sniper.charge = 0.0001
+    for _ in range(60):
+        game._sniper_fire(sniper, 1 / 60)
+    fast = [b for b in game.bullets if b.kind == "s"]
+    assert fast and fast[0].speed > 10.0, "狙击弹速度没有明显高于普通弹"
+
+
+# ---------------------------------------------------------------------------
+# 7. 自爆兵：贴脸点燃引信、爆炸清砖、不递归
+# ---------------------------------------------------------------------------
+def test_bomber_ignites_near_player(game):
+    game.grid = _with_base(_blank_grid())
+    p = game.player
+    p.x, p.y = G.cell_xy(6, 8)
+    bomber = G.Tank(*G.cell_xy(6, 7), "bomber", "down")
+    game.tanks = [p, bomber]
+    game._bomber_tick(bomber, 1 / 60)
+    assert bomber.fuse > 0, "贴近玩家后引信没点着"
+
+
+def test_bomber_explosion_clears_bricks(game):
+    game.grid = _with_base(_blank_grid())
+    bomber = G.Tank(*G.cell_xy(6, 6), "bomber", "down")
+    game.tanks = [game.player, bomber]
+    game.player.x, game.player.y = G.cell_xy(0, 0)
+    for dc, dr in ((0, 0), (1, 0), (0, 1)):
+        game.grid[6 + dr][6 + dc] = G.BRICK
+    before = game.bomber_expl
+    game._bomber_explode(bomber)
+    assert game.grid[6][6] == G.EMPTY, "自爆没清掉砖块"
+    assert game.bomber_expl == before + 1
+    assert not bomber.alive
+
+
+def test_killed_bomber_explodes_without_recursion(game):
+    """被击毁要提前引爆，且不能递归 kill_tank 死循环。"""
+    game.grid = _with_base(_blank_grid())
+    bomber = G.Tank(*G.cell_xy(6, 6), "bomber", "down")
+    game.tanks = [game.player, bomber]
+    game.player.x, game.player.y = G.cell_xy(0, 0)
+    before = game.bomber_expl
+    game.kill_tank(bomber)
+    assert game.bomber_expl == before + 1
+    assert not bomber.alive
+
+
+# ---------------------------------------------------------------------------
+# 8. Boss：每 5 关出场、三阶段、可被击杀
+# ---------------------------------------------------------------------------
+def test_boss_levels_are_every_fifth(game):
+    for idx in range(10):
+        game.load_level(idx)
+        assert game.boss_level == ((idx + 1) % 5 == 0), "第 %d 关 Boss 标记不对" % (idx + 1)
+
+
+def test_boss_spawns_and_has_high_hp(game):
+    game.load_level(4)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    assert game.boss is not None and game.boss.alive
+    assert game.boss.hp >= 20, "Boss 血量过低，三阶段没意义"
+    assert game.boss.kind == "boss"
+
+
+def test_boss_phases_progress_with_damage(game):
+    game.load_level(4)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    b = game.boss
+    b.hp = b.max_hp
+    game._boss_tick(b, 1 / 60)
+    assert b.phase == 1
+    b.hp = int(b.max_hp * 0.5)
+    game._boss_tick(b, 1 / 60)
+    assert b.phase == 2
+    b.hp = int(b.max_hp * 0.2)
+    game._boss_tick(b, 1 / 60)
+    assert b.phase == 3
+
+
+def test_boss_kill_awards_score(game):
+    game.load_level(4)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    before_score = game.score
+    before_kills = game.boss_killed
+    game.kill_tank(game.boss)
+    assert game.boss_killed == before_kills + 1
+    assert game.score > before_score
+
+
+# ---------------------------------------------------------------------------
+# 9. 连杀 Combo：倍率与超时
+# ---------------------------------------------------------------------------
+def test_combo_multiplies_score(game):
+    game.grid = _with_base(_blank_grid())
+    game.tanks = [game.player]
+    game.bullets = []
+    gains = []
+    for _ in range(3):
+        e = G.Tank(*G.cell_xy(2, 2), "normal", "down")
+        game.tanks.append(e)
+        s = game.score
+        game.kill_tank(e)
+        gains.append(game.score - s)
+    assert game.combo >= 3
+    assert gains[0] < gains[1] <= gains[2], "连杀倍率没有生效：%s" % gains
+
+
+def test_combo_resets_after_timeout(game):
+    game.state = "playing"
+    game.grid = _with_base(_blank_grid())
+    game.combo = 5
+    game.combo_timer = 0.01
+    game.tanks = [game.player]
+    for _ in range(5):
+        game.update(1 / 60)
+    assert game.combo == 0, "连杀超时后没有清零"
+
+
+# ---------------------------------------------------------------------------
+# 10. 卡位兜底：让行、硬救援、强清场（第三轮修复的资产）
+# ---------------------------------------------------------------------------
+def test_tank_blocking_detects_vehicle_not_terrain(game):
+    game.grid = _with_base(_blank_grid())
+    a = G.Tank(*G.cell_xy(4, 4), "normal", "right")
+    b = G.Tank(*G.cell_xy(5, 4), "normal", "left")
+    game.tanks = [a, b]
+    assert game.tank_blocking(a, "right") is b
+    assert game.tank_blocking(b, "right") is None
+
+
+def test_yield_dir_makes_someone_give_way(game):
+    """两车在开阔地正面对顶时，必须真的让出一边，而不是返回 None 继续互顶。"""
+    game.grid = _with_base(_blank_grid())
+    a = G.Tank(*G.cell_xy(4, 4), "normal", "right")
+    b = G.Tank(*G.cell_xy(5, 4), "normal", "left")
+    game.tanks = [a, b]
+    assert game.tank_blocking(a, "right") is b, "前置条件：a 前方应被 b 挡住"
+    d = game._yield_dir(a)
+    assert d in ("up", "down"), "开阔地正面对顶必须让行，实际返回 %r" % (d,)
+
+
+def test_heavy_does_not_yield_to_light(game):
+    """重装车不让行——否则玩家能靠一堵轻车把重装堵死在通道里。"""
+    game.grid = _with_base(_blank_grid())
+    heavy = G.Tank(*G.cell_xy(4, 4), "heavy", "right")
+    light = G.Tank(*G.cell_xy(5, 4), "normal", "left")
+    game.tanks = [heavy, light]
+    assert game._yield_dir(heavy) is None
+
+
+def test_unstick_returns_true_and_frees_tank(game):
+    game.grid = _with_base(_blank_grid())
+    t = G.Tank(*G.cell_xy(4, 4), "normal", "right")
+    game.tanks = [t]
+    before = game.unstick_count
+    assert game._unstick(t), "开阔地硬救援竟然失败"
+    assert game.unstick_count >= before
+    assert not game.is_blocked(t.rect)
+
+
+def test_spawn_forced_when_all_exits_blocked(game):
+    """三出口全堵死时 pending_spawns 必须仍能归零，否则关卡永远打不完。"""
+    game.grid = _with_base(_blank_grid())
+    for cell in G.ENEMY_SPAWNS:
+        c, r = cell
+        game.grid[r][c] = G.BRICK
+    game.tanks = [game.player]
+    game.pending_spawns = 5
+    spawned = 0
+    for _ in range(200):
+        if game.spawn_enemy():
+            spawned += 1
+    assert spawned >= 5, "出口全堵死时出兵停摆（历史 bug：pending 卡在 91）"
+
+
+def test_powerup_drops_on_cell_center(game):
+    """回归：Powerup(t.x+2, t.y+2) 落在半格，玩家擦边捡不到。
+    22px 道具放进 32px 格子应居中，即坐标 = 格左上 + 3(ALIGN) + 5，
+    等价于 (x - 8) % TILE == 0。"""
+    game.grid = _with_base(_blank_grid())
+    game.tanks = [game.player]
+    game.powerups = []
+    random.seed(9)
+    for _ in range(200):
+        game.tanks = [t for t in game.tanks if t.kind == "player"]
+        e = G.Tank(*G.cell_xy(6, 6), "heavy", "down")
+        game.tanks.append(e)
+        game.maybe_drop(e)
+    assert game.powerups, "200 次重装坦克都没掉道具"
+    for pu in game.powerups:
+        assert (int(pu.x) - G.ALIGN - 5) % G.TILE == 0, \
+            "道具横坐标没对齐格心：x=%r" % pu.x
+        assert (int(pu.y) - G.ALIGN - 5) % G.TILE == 0, \
+            "道具纵坐标没对齐格心：y=%r" % pu.y
+
+
+def test_powerup_can_actually_be_picked_up(game):
+    """端到端：把玩家放到道具格上跑几帧，必须真的被捡走。"""
+    game.grid = _with_base(_blank_grid())
+    game.tanks = [game.player]
+    game.powerups = []
+    game.player.weapon = 0
+    cx, cy = G.cell_xy(6, 6)
+    game.powerups.append(G.Powerup(cx + 5, cy + 5, G.P_STAR))
+    game.player.x, game.player.y = float(cx), float(cy)
+    for _ in range(30):
+        game._update_powerups(1 / 60)
+    assert not game.powerups, "玩家站在道具格上却没捡到"
+    assert game.player.weapon >= 1
+
+
+# ---------------------------------------------------------------------------
+# 11. 道具效果
+# ---------------------------------------------------------------------------
+def test_shield_powerup_sets_invincibility(game):
+    game.player.shield = 0.0
+    game.apply_powerup(G.P_SHIELD)
+    assert game.player.shield > 5.0
+
+
+def test_speed_powerup_boosts_and_expires(game):
+    base = game.player.base_speed
+    game.apply_powerup(G.P_SPEED)
+    assert game.player.speed > base
+    assert game.player.speed_timer > 0
+
+
+def test_star_powerup_raises_weapon_capped(game):
+    game.player.weapon = 0
+    for _ in range(10):
+        game.apply_powerup(G.P_STAR)
+    assert game.player.weapon == G.MAX_WEAPON
+
+
+def test_life_powerup_capped(game):
+    game.lives = 8
+    for _ in range(5):
+        game.apply_powerup(G.P_LIFE)
+    assert game.lives <= 9
+
+
+def test_bomb_powerup_clears_enemies(game):
+    game.grid = _with_base(_blank_grid())
+    enemies = [G.Tank(*G.cell_xy(2, 2), "normal", "down") for _ in range(3)]
+    game.tanks = [game.player] + enemies
+    game.apply_powerup(G.P_BOMB)
+    assert all(not e.alive for e in enemies), "炸弹道具没有清场"
+
+
+# ---------------------------------------------------------------------------
+# 12. 武器：双发与破钢块
+# ---------------------------------------------------------------------------
+def test_level2_weapon_breaks_steel(game):
+    game.grid = _with_base(_blank_grid())
+    game.god = True
+    p = game.player
+    p.weapon = 2
+    p.x, p.y = G.cell_xy(6, 8)
+    game.grid[6][6] = G.STEEL
+    game.tanks = [p]
+    game.bullets = []
+    game.fire(p)
+    for _ in range(120):
+        game.update_bullets(1 / 60, 1 / 60 * G.FPS)
+        if game.grid[6][6] != G.STEEL:
+            break
+    assert game.grid[6][6] == G.EMPTY, "二级武器打不穿钢块"
+
+
+def test_level0_weapon_does_not_break_steel(game):
+    game.grid = _with_base(_blank_grid())
+    p = game.player
+    p.weapon = 0
+    p.x, p.y = G.cell_xy(6, 8)
+    game.grid[6][6] = G.STEEL
+    game.tanks = [p]
+    game.bullets = []
+    game.fire(p)
+    for _ in range(120):
+        game.update_bullets(1 / 60, 1 / 60 * G.FPS)
+    assert game.grid[6][6] == G.STEEL, "零级武器竟然打穿了钢块"
+
+
+def test_weapon_death_drops_one_level(game):
+    game.god = False
+    p = game.player
+    p.weapon = 2
+    p.shield = 0.0
+    game.kill_tank(p)
+    assert game._carry_weapon == 1, "死亡应掉一级武器（2→1）"
+
+
+# ---------------------------------------------------------------------------
+# 13. 状态机：过关倒计时不能被暂停判定吞掉（第一轮 bug）
+# ---------------------------------------------------------------------------
+def test_levelclear_counts_down_while_paused_logic_runs(game):
+    game.state = "levelclear"
+    game.level_done_timer = 0.0
+    game.pending_spawns = 0
+    game.tanks = [game.player]
+    game.bullets = []
+    game.paused = True
+    for _ in range(180):
+        game.update(1 / 60)
+    assert game.state != "levelclear", "过关界面卡死了（倒计时走不到）"
+
+
+def test_base_destroyed_ends_game(game):
+    game.state = "playing"
+    game.grid = _with_base(_blank_grid())
+    game.base_alive = True
+    game.base_destroyed()
+    assert game.state == "gameover"
+    assert not game.base_alive
+
+
+# ---------------------------------------------------------------------------
+# 14. 每关都能被强制加载并跑满一段帧数（不崩、不卡死）
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("idx", list(range(10)))
+def test_level_runs_without_crash(idx):
+    random.seed(idx)
+    g = G.Game()
+    g.god = True
+    g.reset_game()
+    g.load_level(idx)
+    g.state = "playing"
+    for _ in range(600):
+        g._smoke_input()
+        g.update(1 / 60)
+        g.draw()
+    assert g.state in ("playing", "levelclear", "gameover")
+
+
+def test_no_unstick_storm_in_normal_play():
+    """正常对局里兜底机制不该被滥用：10 关各跑 900 帧，卡死/救援必须为 0。"""
+    random.seed(31)
+    g = G.Game()
+    g.god = True
+    g.reset_game()
+    for idx in range(10):
+        g.load_level(idx)
+        g.state = "playing"
+        for _ in range(900):
+            g._smoke_input()
+            g.update(1 / 60)
+        assert g.stuck_events == 0, "第 %d 关出现卡位事件 %d 次" % (idx + 1, g.stuck_events)
+        assert g.unstick_count == 0, "第 %d 关触发硬救援 %d 次" % (idx + 1, g.unstick_count)

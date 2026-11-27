@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""变异测试：故意破坏源码，验证 pytest 是否真能抓住。
+
+做法：对每次变异，把 tank.py 的某一行替换成"错误但语法合法"的版本，
+跑指定测试子集，期望**至少一个测试失败**。如果变异后测试仍全绿，
+说明这条测试是假保护。
+
+运行：python mutate_test.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+TANK = os.path.join(ROOT, "tank.py")
+BAK = os.path.join(ROOT, "tank.py.mutbak")
+
+# (说明, 原文, 替换成, pytest -k 表达式)
+MUTATIONS = [
+    ("水混进 BULLET_BLOCK（坦克能隔河互射变成子弹被河挡住）",
+     "BULLET_BLOCK = (BRICK, STEEL, BASE)",
+     "BULLET_BLOCK = (BRICK, STEEL, BASE, WATER)",
+     "water or steel_is_hardest"),
+    ("去掉 set_dir 的格子对齐（第一轮最贵的 bug）",
+     "target = round((tank.y - ALIGN) / TILE) * TILE + ALIGN",
+     "target = tank.y",
+     "set_dir"),
+    ("砖块变成 HARD（BFS 不敢穿砖墙，敌人不会进攻）",
+     "HARD = (STEEL, BASE, WATER)",
+     "HARD = (BRICK, STEEL, BASE, WATER)",
+     "brick or bfs"),
+    ("狙击手阈值被 heavy 盖住（历史实锤：sniper_shots=0）",
+     "elif roll < 0.40:",
+     "elif roll < 0.0:",
+     "sniper_appears"),
+    ("狙击引信改回衰减式（一发都打不出）",
+     "        if t.charge > 0:\n            t.charge += dt",
+     "        if t.charge > 0 and self._aims_at_target(t):\n            t.charge += dt",
+     "sniper_charge_latches"),
+    ("自爆兵爆炸不再清砖",
+     "            if 0 <= cc < COLS and 0 <= rr < ROWS and self.grid[rr][cc] == BRICK:\n                self.grid[rr][cc] = EMPTY",
+     "            if False:\n                self.grid[rr][cc] = EMPTY",
+     "bomber_explosion_clears"),
+    ("Boss 血量砍到 4（三阶段失效）",
+     '"boss": 24}',
+     '"boss": 4}',
+     "boss_spawns_and_has_high_hp"),
+    ("连杀倍率取消",
+     "mult = 1.0 + min(1.0, (self.combo - 1) * 0.2)",
+     "mult = 1.0",
+     "combo_multiplies"),
+    ("让行逻辑关掉（对顶死锁回归）",
+     "        other = self.tank_blocking(tank, tank.dir)\n        if other is None:\n            return None",
+     "        other = self.tank_blocking(tank, tank.dir)\n        if True:\n            return None",
+     "yield_dir or tank_blocking"),
+    ("道具落点回到原始坐标偏移（半格 bug）",
+     "self.powerups.append(Powerup(x + 5, y + 5, kind))",
+     "self.powerups.append(Powerup(t.x + 2, t.y + 2, kind))",
+     "powerup_drops_on_cell_center"),
+    ("二级武器不再破钢块",
+     'if b.power >= 2 and b.owner == "player":',
+     'if b.power >= 99 and b.owner == "player":',
+     "level2_weapon_breaks_steel"),
+    ("道具炸弹不再清场",
+     "            victims = [t for t in self.tanks if t.alive and t.kind != \"player\"]",
+     "            victims = []",
+     "bomb_powerup_clears"),
+]
+
+
+def run_pytest(expr):
+    cmd = [sys.executable, "-m", "pytest", "tests", "-q", "-k", expr]
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def main():
+    shutil.copy2(TANK, BAK)
+    src = open(TANK, encoding="utf-8").read()
+    results = []
+    try:
+        for desc, old, new, expr in MUTATIONS:
+            if old not in src:
+                results.append((desc, "SKIP", "锚点未找到"))
+                continue
+            mutated = src.replace(old, new, 1)
+            with open(TANK, "w", encoding="utf-8") as f:
+                f.write(mutated)
+            code, out = run_pytest(expr)
+            if code == 0:
+                status = "MISSED"      # 测试没抓到 —— 假保护
+            else:
+                status = "KILLED"      # 测试抓到了 —— 有效
+            tail = [ln for ln in out.strip().splitlines() if ln.strip()][-1][:90]
+            results.append((desc, status, tail))
+            with open(TANK, "w", encoding="utf-8") as f:
+                f.write(src)
+    finally:
+        shutil.copy2(BAK, TANK)
+        os.remove(BAK)
+
+    print("\n=== 变异测试结果 ===")
+    killed = 0
+    for desc, status, tail in results:
+        mark = {"KILLED": "[抓到]", "MISSED": "[漏掉]", "SKIP": "[跳过]"}[status]
+        print("%-7s %s\n        %s" % (mark, desc, tail))
+        if status == "KILLED":
+            killed += 1
+    valid = sum(1 for _, s, _ in results if s != "SKIP")
+    print("\n有效性：%d/%d 个变异被测试抓住" % (killed, valid))
+    return 0 if killed == valid else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
