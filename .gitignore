@@ -60,6 +60,8 @@ dist/
 icon_preview.png
 exe_out.txt
 exe_err.txt
+final_out.txt
+final_err.txt
 
 # 调试脚本
 check_window.py
