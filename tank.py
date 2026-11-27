@@ -681,9 +681,9 @@ class Game:
             if self.is_blocked(r) or self.tank_overlap(r, None):
                 continue
             roll = random.random()
-            if self.level >= 2 and roll < 0.22:
+            if self.level >= 1 and roll < 0.18 + 0.06 * min(self.level, 3):
                 kind = "heavy"
-            elif roll < 0.42:
+            elif roll < 0.45:
                 kind = "fast"
             else:
                 kind = "normal"
@@ -892,9 +892,10 @@ class Game:
                     pygame.draw.rect(s, (86, 92, 104), (x + 12, y + 12, 8, 8))
                 elif t == GRASS:
                     pygame.draw.rect(s, C_GRASS, (x, y, TILE, TILE))
-                    for _ in range(3):
-                        gx = x + random.randint(2, 26)
-                        gy = y + random.randint(2, 26)
+                    # 用格子坐标做确定性伪随机，避免每帧重绘时草点抖动
+                    for gi in range(3):
+                        gx = x + 2 + ((x * 7 + y * 13 + gi * 29) % 25)
+                        gy = y + 2 + ((x * 11 + y * 5 + gi * 37) % 25)
                         pygame.draw.circle(s, C_GRASS_HI, (gx, gy), 3)
                 elif t == BASE:
                     self.draw_base(s, x, y)
