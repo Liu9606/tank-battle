@@ -59,6 +59,13 @@ class Tank:
         self.fuse = 0.0
         self.slide = 0.0
         self.slide_dir = direction
+        # 草丛暴露计时：在草里开火会让远处的敌人重新锁定自己
+        self.reveal = 0.0
+        # 冲撞型 Boss 的突进计时与冷却。普通坦克用不到，但渲染层读这两个
+        # 字段来判断「是否在蓄力」——之前只在 _spawn_boss 里赋值，
+        # 直接用 Tank() 造出来的 Boss 渲染时会 AttributeError。
+        self.dash_timer = 0.0
+        self.dash_cd = 0.0
 
     @property
     def rect(self):

@@ -160,6 +160,9 @@ BOSS_COOL_BASE = 0.95             # Boss 基础射击冷却（阶段越高除以
 # --- 地形 ---
 ICE_SPEED_MULT = 1.35             # 冰面上的速度倍率（打滑感的来源）
 ICE_SLIDE_DECAY = 2.6             # 离开按键后冰面惯性衰减速度（越大停得越快）
+# 草丛隐匿：玩家站在草里时，超出这个距离的敌人看不到他
+GRASS_HIDE_DIST = 96              # 约 3 格；贴脸（<此值）仍会被发现
+GRASS_REVEAL_FIRE = 1.2           # 在草里开火会暴露自己这么多秒
 
 # --- 玩家 ---
 PLAYER_SHIELD = 3.0               # 复活无敌时长
@@ -178,6 +181,11 @@ TANK_SPEED = {"player": 2.4, "normal": 1.5, "fast": 2.6, "heavy": 1.15,
               "sniper": 1.25, "bomber": 2.05, "boss": 1.2}
 TANK_COOL = {"player": 0.26, "normal": 1.15, "fast": 1.00, "heavy": 1.35,
              "sniper": 1.70, "bomber": 99.0, "boss": 0.95}
+
+# Boss 形态的显示名与描边色（HUD 血条标题用；描边色同时作为阶段 1 的主体描边）
+BOSS_FORM_LABEL = {"cannon": "炮击型", "charger": "冲撞型"}
+BOSS_FORM_CANNON_EDGE = (255, 150, 90)    # 炮击型：橙金描边（双联重炮）
+BOSS_FORM_CHARGER_EDGE = (255, 90, 110)   # 冲撞型：猩红描边（楔形撞角）
 
 # --- 卡位兜底 ---
 STUCK_CLEAR_PATH = 0.6            # 卡住多久清路径重算

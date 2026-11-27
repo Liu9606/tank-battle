@@ -6,6 +6,7 @@
 
 运行：python -m pytest tests -v
 """
+import math  # noqa: E402
 import os
 import random
 import sys
@@ -20,6 +21,7 @@ if ROOT not in sys.path:
 import pygame  # noqa: E402
 import pytest  # noqa: E402
 
+import config as C  # noqa: E402
 import tank as G  # noqa: E402
 
 
@@ -771,3 +773,152 @@ def test_no_unstick_storm_in_normal_play():
             g.update(1 / 60)
         assert g.stuck_events == 0, "第 %d 关出现卡位事件 %d 次" % (idx + 1, g.stuck_events)
         assert g.unstick_count == 0, "第 %d 关触发硬救援 %d 次" % (idx + 1, g.unstick_count)
+
+
+# ---------------------------------------------------------------------------
+# 15. Boss 双形态：外观数据、HUD 形态名、两种形态在四个朝向下都能画出来
+# ---------------------------------------------------------------------------
+def test_boss_form_label_covers_every_form():
+    """BOSS_FORM_LABEL 必须覆盖 BOSS_FORMS 的每一项，否则 HUD 会渲染出空名字。"""
+    for form in C.BOSS_FORMS:
+        assert form in C.BOSS_FORM_LABEL, "形态 %s 缺显示名" % form
+        assert C.BOSS_FORM_LABEL[form], "形态 %s 的显示名为空" % form
+    # 两种形态的描边色必须不同，否则形同虚设
+    assert C.BOSS_FORM_CANNON_EDGE != C.BOSS_FORM_CHARGER_EDGE
+
+
+@pytest.mark.parametrize("form", ["cannon", "charger"])
+@pytest.mark.parametrize("direction", ["up", "down", "left", "right"])
+def test_boss_form_renders_in_every_direction(game, form, direction):
+    """两种形态 × 四个朝向都要能画出来，且不能把画布画炸。
+
+    这条测试的价值在于「冲撞型的撞角 polygon 是四个方向分别算坐标的」，
+    任何一个方向算错都会抛 IndexError / 画出画布外。
+    """
+    b = G.Tank(64, 64, "boss", direction)
+    b.form = form
+    b.phase = 1
+    game.tanks = [b]
+    game.boss = b
+    game.pending_spawns = 0
+    game.draw()
+    assert game.screen.get_size() == (C.WIN_W, C.WIN_H)
+
+
+@pytest.mark.parametrize("form", ["cannon", "charger"])
+def test_boss_bar_shows_form_name(game, form):
+    """HUD 血条标题必须写出形态名，玩家不能只靠颜色猜。"""
+    b = G.Tank(64, 64, "boss", "down")
+    b.form = form
+    b.phase = 1
+    game.tanks = [b]
+    game.boss = b
+    game.draw()   # 整屏绘制不能因为血条崩掉
+    y = game.draw_boss_bar(game.screen, 10, 10)
+    assert y > 10, "血条没有推进 y，说明没画出来"
+
+    # 标题文字里必须有这个形态的名字：把标题单独渲染出来对比像素，
+    # 两种形态的血条画面必须不同，否则说明形态名没画进去。
+    def bar_pixels(name):
+        surf = pygame.Surface((C.WIN_W, 40))
+        surf.fill((0, 0, 0))
+        b.form = name
+        game.draw_boss_bar(surf, 10, 10)
+        return pygame.image.tostring(surf, "RGB")
+
+    other = "cannon" if form == "charger" else "charger"
+    assert bar_pixels(form) != bar_pixels(other), "两种形态的 Boss 血条长得一模一样"
+
+
+def test_dead_boss_bar_does_not_consume_space(game):
+    """Boss 死后血条要消失，不能留下一块空白把下面的条目顶下去。"""
+    game.boss = None
+    surf = pygame.Surface((C.WIN_W, C.WIN_H))
+    assert game.draw_boss_bar(surf, 10, 10) == 10
+
+
+# ---------------------------------------------------------------------------
+# 16. 草丛隐匿：草里且远 = 看不见；开火、贴脸、不在草里 = 看得见
+# ---------------------------------------------------------------------------
+def _put_player(game, col, row):
+    game.player.x, game.player.y = G.cell_xy(col, row)
+    return game.player
+
+
+def _make_all_grass(game):
+    game.grid = [[C.GRASS for _ in range(C.COLS)] for _ in range(C.ROWS)]
+
+
+def test_player_hidden_in_grass_when_far(game):
+    """玩家站在草里、敌人距离超过 GRASS_HIDE_DIST 时，不应被锁定。"""
+    _make_all_grass(game)
+    p = _put_player(game, 0, 0)
+    p.reveal = 0.0
+    far = G.Tank(G.cell_xy(12, 12)[0], G.cell_xy(12, 12)[1], "normal", "up")
+    dist = math.hypot(far.cx - p.cx, far.cy - p.cy)
+    assert dist > C.GRASS_HIDE_DIST, "前置条件：这个距离必须超过隐匿阈值"
+    assert game.hidden_from(far) is True
+    # 目标选择里不该再出现玩家（只剩基地）
+    random.seed(0)
+    tx, ty = game._target_pos(far)
+    assert (tx, ty) != (p.cx, p.cy), "玩家在草里被远程发现，隐匿没有生效"
+
+
+def test_player_visible_when_close_in_grass(game):
+    """贴脸的敌人必须能看见草里的玩家，否则草丛会变成打不到的幽灵。"""
+    _make_all_grass(game)
+    p = _put_player(game, 6, 6)
+    p.reveal = 0.0
+    near = G.Tank(p.x + 20, p.y, "normal", "up")
+    assert math.hypot(near.cx - p.cx, near.cy - p.cy) <= C.GRASS_HIDE_DIST
+    assert game.hidden_from(near) is False
+
+
+def test_player_visible_outside_grass(game):
+    """不在草里时，无论多远都是可见的。"""
+    game.grid = _blank_grid()
+    game.grid[12][6] = C.BASE
+    p = _put_player(game, 0, 0)
+    p.reveal = 0.0
+    far = G.Tank(G.cell_xy(12, 0)[0], G.cell_xy(12, 0)[1], "normal", "up")
+    assert game.hidden_from(far) is False
+
+
+def test_firing_in_grass_reveals_player(game):
+    """在草里开火会暴露自己：reveal 计时被点起来，敌人又能锁定。"""
+    _make_all_grass(game)
+    p = _put_player(game, 0, 0)
+    p.reveal = 0.0
+    p.cool = 0.0
+    far = G.Tank(G.cell_xy(12, 12)[0], G.cell_xy(12, 12)[1], "normal", "up")
+    assert game.hidden_from(far) is True
+
+    game.fire(p)
+    assert p.reveal > 0, "在草里开火没有设置暴露计时"
+    assert p.reveal == pytest.approx(C.GRASS_REVEAL_FIRE)
+    assert game.hidden_from(far) is False
+
+
+def test_reveal_timer_counts_down(game):
+    """暴露计时会自然衰减，玩家蹲一会儿能重新藏起来。"""
+    p = game.player
+    p.reveal = 0.2
+    game.tanks = [p]
+    game.pending_spawns = 0
+    for _ in range(20):
+        game._tick_tank_timers(1 / 60)
+    assert p.reveal <= 0
+
+
+def test_grass_hidden_player_does_not_disable_base_attack(game):
+    """隐匿只影响「追玩家」，不能顺带把敌人对基地的攻击也关掉。"""
+    _make_all_grass(game)
+    p = _put_player(game, 0, 0)
+    p.reveal = 0.0
+    far = G.Tank(G.cell_xy(12, 12)[0], G.cell_xy(12, 12)[1], "normal", "up")
+    assert game.hidden_from(far) is True
+    random.seed(0)
+    tx, ty = game._target_pos(far)
+    bcx = G.BASE_CELL[0] * C.TILE + C.TILE / 2
+    bcy = G.BASE_CELL[1] * C.TILE + C.TILE / 2
+    assert (tx, ty) == (bcx, bcy), "玩家藏起来后敌人应该转去推基地"

@@ -253,6 +253,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 t.speed_timer -= dt
                 if t.speed_timer <= 0:
                     t.speed = t.base_speed
+            if getattr(t, "reveal", 0.0) > 0:
+                # 草里开火后的暴露计时
+                t.reveal -= dt
 
         # 连杀计时：3 秒内没有新击杀就断连
         if self.combo_timer > 0:

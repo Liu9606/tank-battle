@@ -5,6 +5,7 @@
 贴边顶墙、半格漂移问题的修法全在这里，改之前先看 tests/test_core.py
 里「卡位兜底」那一组测试。
 """
+import math
 import random
 
 import pygame
@@ -181,6 +182,28 @@ class PhysicsMixin:
         rr = max(0, min(ROWS - 1, int(tank.cy) // TILE))
         return self.grid[rr][cc] == ICE
 
+    def _in_grass(self, tank):
+        """坦克所在格是否为草丛。草丛不挡子弹也不挡移动，只挡视线。"""
+        cc = max(0, min(COLS - 1, int(tank.cx) // TILE))
+        rr = max(0, min(ROWS - 1, int(tank.cy) // TILE))
+        return self.grid[rr][cc] == GRASS
+
+    def hidden_from(self, enemy):
+        """玩家是否躲在这个敌人的视线之外。
+
+        规则：玩家站在草里、且距离超过 GRASS_HIDE_DIST 时不可见；
+        刚在草里开过火（reveal > 0）会暴露；贴脸距离一律可见，
+        否则草丛会变成「打不到的幽灵」，比没有这个机制更糟。
+        """
+        p = self.player
+        if p is None or not p.alive:
+            return False
+        if not self._in_grass(p):
+            return False
+        if getattr(p, "reveal", 0.0) > 0:
+            return False
+        return math.hypot(p.cx - enemy.cx, p.cy - enemy.cy) > GRASS_HIDE_DIST
+
     def fire(self, tank):
         if tank.cool > 0:
             return
@@ -207,3 +230,6 @@ class PhysicsMixin:
                 Bullet(bx + dx * 3, by + dy * 3, tank.dir, owner, power=power))
         if owner == "player":
             self.sfx.play("shoot")
+            # 在草里开火会暴露自己，否则玩家可以蹲草无伤清场
+            if self._in_grass(tank):
+                tank.reveal = GRASS_REVEAL_FIRE

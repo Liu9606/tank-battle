@@ -79,7 +79,8 @@ class AIMixin:
         if getattr(t, "tg", None) is not None and now < getattr(t, "tg_until", 0):
             return t.tg
         targets = []
-        if self.player is not None and self.player.alive:
+        if (self.player is not None and self.player.alive
+                and not self.hidden_from(t)):
             targets.append((self.player.cx, self.player.cy, 0.78))
         bx, by = BASE_CELL
         bcx = bx * TILE + TILE / 2
@@ -155,8 +156,9 @@ class AIMixin:
                     return False
                 if dy and (b.y - t.cy) * dy > 0 and abs(b.y - t.cy) < 44 and abs(b.x - t.cx) < 10:
                     return False
-        # 对目标轴：玩家存活就瞄玩家，否则瞄基地
-        if self.player is not None and self.player.alive:
+        # 对目标轴：玩家存活且没躲在草里就瞄玩家，否则瞄基地
+        if (self.player is not None and self.player.alive
+                and not self.hidden_from(t)):
             tx, ty = self.player.cx, self.player.cy
         else:
             bx, by = BASE_CELL
