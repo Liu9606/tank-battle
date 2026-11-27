@@ -1,7 +1,13 @@
 # 坦克大战 运行依赖
-# 核心运行时：需要 pygame-ce 与 numpy（json/math/random/sys/collections 均为标准库）
-pygame-ce>=2.5
-numpy>=1.24
+# 核心运行时：pygame-ce 与 numpy（json/math/random/sys/collections 都是标准库）
+#
+# 上界是为了防止未来的大版本破坏 API：pygame-ce 3.x 与 numpy 3.x 尚未验证。
+# 已验证组合见 README「环境」一节。
+pygame-ce>=2.5,<3
+numpy>=1.24,<3
 
-# 打包依赖（可选，仅 build.bat 生成 exe 时需要）
-# pyinstaller>=6.0
+# 开发/测试依赖（可选）：
+#   pytest>=8          —— 跑 tests/test_core.py
+#
+# 打包依赖（可选，仅 build.bat 生成 exe 时需要）：
+#   pyinstaller>=6.0,<7
