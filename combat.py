@@ -125,11 +125,11 @@ class CombatMixin:
         else:
             gain = {"normal": 100, "fast": 200, "heavy": 300,
                     "sniper": 250, "bomber": 180, "boss": 2000}[t.kind]
-            # 连杀：3 秒内连续击杀加成 1.0 / 1.2 / 1.4 ...
+            # 连杀：COMBO_WINDOW 秒内连续击杀有倍率加成
             self.combo += 1
-            self.combo_timer = 3.0
+            self.combo_timer = COMBO_WINDOW
             self.max_combo = max(self.max_combo, self.combo)
-            mult = 1.0 + min(1.0, (self.combo - 1) * 0.2)
+            mult = 1.0 + min(COMBO_CAP - 1.0, (self.combo - 1) * COMBO_STEP)
             gain = int(gain * mult)
             self.score += gain
             self.total_kills += 1
@@ -155,7 +155,7 @@ class CombatMixin:
             return                      # 附近真的没地方放，干脆不掉
         kind = random.choices(
             [P_SHIELD, P_SPEED, P_STAR, P_BOMB, P_LIFE],
-            weights=[28, 24, 26, 16, 6], k=1)[0]
+            weights=POWER_WEIGHTS, k=1)[0]
         # 22×22 的道具居中到 32×32 的格子里
         x, y = cell_xy(cell[0], cell[1])
         self.powerups.append(Powerup(x + 5, y + 5, kind))
@@ -217,13 +217,13 @@ class CombatMixin:
         self.pw_picked += 1
         self.pw_by_kind[kind] = self.pw_by_kind.get(kind, 0) + 1
         if kind == P_SHIELD:
-            p.shield = max(p.shield, 8.0)
+            p.shield = max(p.shield, POWER_SHIELD_TIME)
         elif kind == P_SPEED:
-            p.speed_timer = 12.0
-            p.speed = p.base_speed * 1.55
+            p.speed_timer = POWER_SPEED_TIME
+            p.speed = p.base_speed * POWER_SPEED_MULT
         elif kind == P_STAR:
             p.weapon = min(MAX_WEAPON, p.weapon + 1)
-            p.cool_max = 0.26 if p.weapon < 1 else 0.20
+            p.cool_max = PLAYER_COOL if p.weapon < 1 else PLAYER_COOL_FAST
             self._carry_weapon = p.weapon
         elif kind == P_BOMB:
             # 全屏清场：场上所有敌人直接爆炸
@@ -233,7 +233,7 @@ class CombatMixin:
             if victims:
                 self.shake = 0.9
         elif kind == P_LIFE:
-            self.lives = min(9, self.lives + 1)
+            self.lives = min(POWER_LIFE_MAX, self.lives + 1)
         self.add_float(p.cx, p.cy - 24, POWER_LABEL[kind], POWER_COLORS[kind])
 
     def _update_powerups(self, dt):
@@ -251,8 +251,8 @@ class CombatMixin:
                 ddx = p.cx - (pu.x + 11)
                 ddy = p.cy - (pu.y + 11)
                 dist = (ddx * ddx + ddy * ddy) ** 0.5
-                if 0 < dist < 34:
-                    pull = min(dist, 220 * dt)
+                if 0 < dist < POWER_MAGNET_DIST:
+                    pull = min(dist, POWER_MAGNET_SPEED * dt)
                     pu.x += ddx / dist * pull
                     pu.y += ddy / dist * pull
                 if pu.rect.colliderect(p.rect):

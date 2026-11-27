@@ -6,7 +6,9 @@
 """
 import pygame
 
-from config import (ALIGN, TILE, TANK_SIZE, DIRV, MAX_WEAPON)
+from config import (ALIGN, TILE, TANK_SIZE, DIRV, MAX_WEAPON,
+                    TANK_HP, TANK_SPEED, TANK_COOL, BULLET_SPEED,
+                    POWER_LIFE_TIME)
 
 
 def _rect_ahead(t, direction, dist):
@@ -20,12 +22,10 @@ def _rect_ahead(t, direction, dist):
 
 
 class Tank:
-    # 属性表集中放这里，新增兵种只改这一处
-    HP = {"normal": 1, "fast": 1, "heavy": 3, "sniper": 1, "bomber": 2, "boss": 24}
-    SPEED = {"player": 2.4, "normal": 1.5, "fast": 2.6, "heavy": 1.15,
-             "sniper": 1.25, "bomber": 2.05, "boss": 1.2}
-    COOL = {"player": 0.26, "normal": 1.15, "fast": 1.00, "heavy": 1.35,
-            "sniper": 1.70, "bomber": 99.0, "boss": 0.95}
+    # 属性表在 config.py，新增兵种只改那一处
+    HP = TANK_HP
+    SPEED = TANK_SPEED
+    COOL = TANK_COOL
 
     def __init__(self, x, y, kind, direction="up"):
         self.x = float(x)
@@ -74,12 +74,12 @@ class Tank:
 
 
 class Bullet:
-    def __init__(self, x, y, direction, owner, speed=7.2, power=1, kind="n"):
+    def __init__(self, x, y, direction, owner, speed=None, power=1, kind="n"):
         self.x = float(x)
         self.y = float(y)
         self.dir = direction
         self.owner = owner            # "player" / "enemy"
-        self.speed = speed
+        self.speed = BULLET_SPEED if speed is None else speed
         self.power = power            # >=2 时可击穿钢块
         self.kind = kind              # "n" 普通 / "s" 狙击弹（更细更快）/ "boss" 重弹
         self.alive = True
@@ -98,11 +98,11 @@ class Bullet:
 class Powerup:
     """场上掉落的道具，玩家碰到即生效"""
 
-    def __init__(self, x, y, kind, life=14.0):
+    def __init__(self, x, y, kind, life=None):
         self.x = float(x)
         self.y = float(y)
         self.kind = kind
-        self.life = life
+        self.life = POWER_LIFE_TIME if life is None else life
         self.age = 0.0
         self.alive = True
 

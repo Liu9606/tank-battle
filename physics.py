@@ -136,7 +136,10 @@ class PhysicsMixin:
         dx, dy = DIRV[tank.dir]
         step = tank.speed * k
         if self._on_ice(tank):
-            step *= 1.35          # 冰面加速
+            step *= ICE_SPEED_MULT
+            # 记下滑行状态：松开按键后 _slide_step 会沿这个方向继续滑
+            tank.slide = 1.0
+            tank.slide_dir = tank.dir
         for f in (1.0, 0.5, 0.25):
             nx = tank.x + dx * step * f
             ny = tank.y + dy * step * f
@@ -145,6 +148,33 @@ class PhysicsMixin:
                 tank.x, tank.y = nx, ny
                 return True
         return False
+
+    def _slide_step(self, tank, dt):
+        """冰面惯性：没有按键输入时沿上次方向继续滑。
+
+        slide 是 1.0→0.0 的速度权重，按 ICE_SLIDE_DECAY 线性衰减；
+        撞墙或离开冰面立刻清零。这就是冰面「刹不住」的手感来源。
+        """
+        if not tank.alive or tank.slide <= 0:
+            return False
+        if not self._on_ice(tank):
+            tank.slide = 0.0          # 滑出冰面就立刻停住
+            return False
+        dx, dy = DIRV[tank.slide_dir]
+        step = tank.speed * dt * FPS * ICE_SPEED_MULT * tank.slide
+        moved = False
+        for f in (1.0, 0.5, 0.25):
+            nx = tank.x + dx * step * f
+            ny = tank.y + dy * step * f
+            r = pygame.Rect(int(nx), int(ny), TANK_SIZE, TANK_SIZE)
+            if not self.is_blocked(r) and not self.tank_overlap(r, tank):
+                tank.x, tank.y = nx, ny
+                moved = True
+                break
+        tank.slide = max(0.0, tank.slide - ICE_SLIDE_DECAY * dt)
+        if not moved:
+            tank.slide = 0.0          # 撞上东西就别再滑了
+        return moved
 
     def _on_ice(self, tank):
         cc = max(0, min(COLS - 1, int(tank.cx) // TILE))

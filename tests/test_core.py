@@ -397,6 +397,122 @@ def test_boss_kill_awards_score(game):
 
 
 # ---------------------------------------------------------------------------
+# 8b. Boss 双形态：炮击型与冲撞型必须真的按关交替
+#     （只加数值不加机制的「假双形态」是本轮要防的坑）
+# ---------------------------------------------------------------------------
+def test_boss_form_alternates_by_level(game):
+    game.load_level(4)                       # 第 5 关：第 1 个 Boss
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    assert game.boss.form == "cannon", "第 5 关应为炮击型"
+
+    game.load_level(9)                       # 第 10 关：第 2 个 Boss
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    assert game.boss.form == "charger", "第 10 关应为冲撞型"
+
+
+def test_charger_boss_actually_dashes(game):
+    """冲撞型 Boss 必须真的进入 dash 状态，且突进时**速度真的变快**。
+
+    只断言 dash_timer > 0 是假保护：把速度倍率删掉后 dash_timer 照样被设，
+    测试仍然绿（变异测试实测漏掉过一次）。必须断言速度。
+    """
+    game.load_level(9)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    b = game.boss
+    base = b.base_speed
+    sped_up = False
+    for _ in range(240):                     # 4 秒足够走完一次蓄力→突进
+        game._boss_tick(b, 1 / 60)
+        if b.dash_timer > 0 and b.speed > base * 1.5:
+            sped_up = True
+            break
+    assert sped_up, "冲撞型 Boss 突进时速度没有提升，等于没冲"
+
+
+def test_charger_ram_kills_unshielded_player(game):
+    """冲撞命中无护盾玩家应直接判死；有护盾则免疫。
+
+    站位取「两车贴着」的真实距离（TANK_SIZE=26，中心距 26px），
+    不是隔一整格（32px）——隔一格时本来就够不着，测了等于没测。
+    """
+    game.load_level(9)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    b = game.boss
+    p = game.player
+    p.shield = 0.0
+    # 把玩家摆到 Boss 正下方贴住，然后强制进入突进状态
+    p.x, p.y = b.x, b.y + G.TANK_SIZE
+    b.dash_timer = 0.5
+    b.dir = "down"
+    game._boss_tick(b, 1 / 60)
+    assert not p.alive, "冲撞命中无护盾玩家应判死"
+
+    game.load_level(9)
+    game.grid = _with_base(_blank_grid())
+    game._spawn_boss()
+    b2 = game.boss
+    p2 = game.player
+    p2.shield = 9.0
+    p2.x, p2.y = b2.x, b2.y + G.TANK_SIZE
+    b2.dash_timer = 0.5
+    b2.dir = "down"
+    game._boss_tick(b2, 1 / 60)
+    assert p2.alive, "有护盾时冲撞不该扣血"
+
+
+# ---------------------------------------------------------------------------
+# 8c. 冰面惰性滑动：松开按键后必须继续滑，离开冰面必须立刻停
+# ---------------------------------------------------------------------------
+def test_ice_slide_continues_after_key_release(game):
+    game.grid = _with_base(_blank_grid())
+    for r in range(G.ROWS):
+        for c in range(G.COLS):
+            game.grid[r][c] = G.ICE
+    p = game.player
+    p.x, p.y = G.cell_xy(6, 6)
+    p.dir = "right"
+    game.move(p, 1.0)                        # 在冰上走一步，点燃 slide
+    assert p.slide > 0, "在冰面上移动应点燃滑行状态"
+    x0 = p.x
+    game._slide_step(p, 1 / 60)              # 松开按键，只跑惯性
+    assert p.x > x0, "冰面上松手后应该继续滑，实际没动"
+    # 必须逐帧衰减，不是「滑一帧就归零」——否则手感等于普通地面
+    assert 0.0 < p.slide < 1.0, "滑行强度应逐帧衰减，实际 %r" % p.slide
+
+
+def test_ice_slide_stops_on_normal_ground(game):
+    game.grid = _with_base(_blank_grid())     # 全空地面，没有冰
+    p = game.player
+    p.x, p.y = G.cell_xy(6, 6)
+    p.dir = "right"
+    p.slide = 1.0
+    p.slide_dir = "right"
+    x0 = p.x
+    game._slide_step(p, 1 / 60)
+    assert p.x == x0, "普通地面上不该有惯性滑行"
+    assert p.slide == 0.0, "离开冰面 slide 应立刻清零"
+
+
+def test_ice_slide_decays_to_zero(game):
+    game.grid = _with_base(_blank_grid())
+    for r in range(G.ROWS):
+        for c in range(G.COLS):
+            game.grid[r][c] = G.ICE
+    p = game.player
+    p.x, p.y = G.cell_xy(1, 6)
+    p.dir = "right"
+    p.slide = 1.0
+    p.slide_dir = "right"
+    for _ in range(120):                     # 2 秒
+        game._slide_step(p, 1 / 60)
+    assert p.slide == 0.0, "滑行强度必须衰减到 0，否则会一直飘"
+
+
+# ---------------------------------------------------------------------------
 # 9. 连杀 Combo：倍率与超时
 # ---------------------------------------------------------------------------
 def test_combo_multiplies_score(game):

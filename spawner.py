@@ -18,15 +18,15 @@ class SpawnMixin:
         self.tanks = [t for t in self.tanks if t.kind != "player"]
         x, y = cell_xy(*PLAYER_SPAWN)
         p = Tank(x, y, "player", "up")
-        p.shield = 3.0
+        p.shield = PLAYER_SHIELD
         # 出生点被敌人占住时延长无敌，避免一出生就被贴脸
         for t in self.tanks:
             if t.alive and p.rect.colliderect(t.rect):
-                p.shield = 5.0
+                p.shield = PLAYER_SHIELD_CROWDED
                 break
         # 继承武器等级（死亡时降一级）
         p.weapon = max(0, min(MAX_WEAPON, self._keep_weapon))
-        p.cool_max = 0.26 if p.weapon < 1 else 0.20
+        p.cool_max = PLAYER_COOL if p.weapon < 1 else PLAYER_COOL_FAST
         self.tanks.append(p)
         self.player = p
 
@@ -123,7 +123,7 @@ class SpawnMixin:
         else:
             kind = "fast" if roll < 0.45 else "normal"
         t = Tank(x, y, kind, random.choice(["down", "down", "left", "right"]))
-        t.shield = 0.8
+        t.shield = SPAWN_SHIELD
         self.tanks.append(t)
         self.boom(t.cx, t.cy, 10, color=(160, 220, 255))
         return True

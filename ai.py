@@ -85,8 +85,8 @@ class AIMixin:
         bcx = bx * TILE + TILE / 2
         bcy = by * TILE + TILE / 2
         # 会寻路以后敌人真的能摸到基地了，前期权重必须压低，否则第 1-2 关就崩
-        base_w = 0.06 + self.level * 0.055
-        targets.append((bcx, bcy, min(0.40, base_w)))
+        base_w = BASE_WEIGHT_BASE + self.level * BASE_WEIGHT_STEP
+        targets.append((bcx, bcy, min(BASE_WEIGHT_CAP, base_w)))
 
         roll = random.random()
         acc = 0.0
@@ -172,7 +172,7 @@ class AIMixin:
         结果狙击手一发都打不出来（实测 sniper_shots=0）。"""
         if t.charge > 0:
             t.charge += dt
-            if t.charge >= 0.55:
+            if t.charge >= SNIPER_CHARGE:
                 t.charge = 0.0
                 t.cool = t.cool_max
                 dx, dy = DIRV[t.dir]
@@ -180,7 +180,7 @@ class AIMixin:
                 by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
                 self.bullets.append(
                     Bullet(bx + dx * 3, by + dy * 3, t.dir, "enemy",
-                           speed=12.0, power=1, kind="s"))
+                           speed=SNIPER_BULLET_SPEED, power=1, kind="s"))
                 self.sniper_shots += 1
             return
         # 未蓄力：对得上轴才开始点引信
@@ -194,8 +194,8 @@ class AIMixin:
         pcx, pcy = p.cx, p.cy
         d = math.hypot(t.cx - pcx, t.cy - pcy)
         near_base = abs(t.cx - (BASE_CELL[0] * TILE + 16)) < TILE * 2 and t.cy > PH * 0.6
-        if t.fuse <= 0 and (d < 72 or near_base):
-            t.fuse = 1.1
+        if t.fuse <= 0 and (d < BOMBER_TRIGGER_DIST or near_base):
+            t.fuse = BOMBER_FUSE
             self.sfx.play("tick")
         if t.fuse > 0:
             t.fuse -= dt
@@ -218,7 +218,8 @@ class AIMixin:
             if 0 <= cc < COLS and 0 <= rr < ROWS and self.grid[rr][cc] == BRICK:
                 self.grid[rr][cc] = EMPTY
         p = self.player
-        if p is not None and p.alive and p.shield <= 0 and math.hypot(p.cx - cx, p.cy - cy) < 58:
+        if (p is not None and p.alive and p.shield <= 0
+                and math.hypot(p.cx - cx, p.cy - cy) < BOMBER_BLAST_RADIUS):
             self.kill_tank(p)
         else:
             self.score += 180
@@ -226,40 +227,103 @@ class AIMixin:
             self.maybe_drop(t)
 
     def _spawn_boss(self):
-        """Boss 从中央出口进场，血厚（24 血），三阶段：炮击 → 加强炮击 → 狂暴冲撞。"""
+        """Boss 从中央出口进场。形态按关卡序号交替：
+        第 1 个 Boss 炮击型，第 2 个冲撞型，之后循环。"""
         x, y = cell_xy(6, 0)
         t = Tank(x, y, "boss", "down")
-        t.shield = 1.0
+        t.shield = BOSS_SHIELD
         t.phase = 1
+        # 第 idx 个 Boss（0 基）取 BOSS_FORMS 里对应的形态
+        boss_index = max(0, self.level // BOSS_LEVEL_STEP)
+        t.form = BOSS_FORMS[boss_index % len(BOSS_FORMS)]
+        t.dash_timer = 0.0
+        t.dash_cd = 0.0
         self.tanks.append(t)
         self.boss = t
         self.boom(t.cx, t.cy, 26, big=True, color=(255, 120, 160))
         self.shake = 0.6
-        self.msg = "BOSS 出现！"
+        self.msg = "BOSS 出现！" if t.form == "cannon" else "冲撞型 BOSS 出现！"
         self.msg_timer = 1.8
         self.sfx.play("boom")
 
     def _boss_tick(self, t, dt):
-        """Boss 阶段随血量推进，攻速与火力层层加码。"""
+        """Boss 阶段随血量推进；形态决定攻击方式（炮击 / 冲撞）。"""
         ratio = t.hp / max(1, t.max_hp)
-        phase = 1 if ratio > 0.66 else 2 if ratio > 0.33 else 3
+        phase = 1 if ratio > BOSS_PHASE2_AT else 2 if ratio > BOSS_PHASE3_AT else 3
         if phase != getattr(t, "phase", 1):
             t.phase = phase
-            t.cool_max = 0.95 / phase
+            t.cool_max = BOSS_COOL_BASE / phase
             self.add_float(t.cx, t.cy - 20, "阶段 %d" % phase, (255, 160, 200))
             self.shake = max(self.shake, 0.4)
             if phase == 3:
                 t.speed = t.base_speed * 1.4
-        # 阶段 2 起双发、阶段 3 三发扇形，弹速更快的重弹
-        if t.cool <= 0:
-            dx, dy = DIRV[t.dir]
-            bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
-            by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
-            offsets = [0] if phase == 1 else ([-7, 7] if phase == 2 else [-10, 0, 10])
-            for off in offsets:
-                ox = bx + (off if not dx else 0)
-                oy = by + (off if dx else 0)
+
+        if getattr(t, "form", "cannon") == "charger":
+            self._boss_charge_tick(t, dt, phase)
+        else:
+            self._boss_cannon_tick(t, phase)
+
+    def _boss_cannon_tick(self, t, phase):
+        """炮击型：阶段 1 单发，阶段 2 双发，阶段 3 三发扇形。"""
+        if t.cool > 0:
+            return
+        dx, dy = DIRV[t.dir]
+        bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+        by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
+        offsets = [0] if phase == 1 else ([-7, 7] if phase == 2 else [-10, 0, 10])
+        for off in offsets:
+            ox = bx + (off if not dx else 0)
+            oy = by + (off if dx else 0)
+            self.bullets.append(
+                Bullet(ox + dx * 3, oy + dy * 3, t.dir, "enemy",
+                       speed=BOSS_BULLET_SPEED, power=1, kind="boss"))
+        t.cool = t.cool_max
+
+    def _boss_charge_tick(self, t, dt, phase):
+        """冲撞型：蓄力 → 高速突进 → 冷却，循环往复。
+
+        蓄力期间原地抖动、闪红光做预警；突进时用 dash_timer 驱动，
+        撞到玩家（无敌状态除外）直接判死。阶段 3 蓄力更短、间隔更小。
+        """
+        if t.dash_cd > 0:
+            t.dash_cd -= dt
+        if t.dash_timer > 0:
+            # 突进阶段：临时提速，撞人判定
+            t.dash_timer -= dt
+            t.speed = t.base_speed * BOSS_CHARGE_SPEED_MULT
+            p = self.player
+            if (p is not None and p.alive and p.shield <= 0
+                    and math.hypot(p.cx - t.cx, p.cy - t.cy) < BOSS_RAM_DAMAGE_RADIUS):
+                self.kill_tank(p)
+            if t.dash_timer <= 0:
+                t.speed = t.base_speed
+                t.dash_cd = BOSS_CHARGE_COOLDOWN * (0.6 if phase == 3 else 1.0)
+            return
+
+        if t.dash_cd > 0:
+            # 冷却中：正常炮击，但频率降低
+            if t.cool <= 0:
+                dx, dy = DIRV[t.dir]
+                bx = t.x + (TANK_SIZE if dx > 0 else 0) if dx else t.cx
+                by = t.y + (TANK_SIZE if dy > 0 else 0) if dy else t.cy
                 self.bullets.append(
-                    Bullet(ox + dx * 3, oy + dy * 3, t.dir, "enemy",
-                           speed=8.0, power=1, kind="boss"))
-            t.cool = t.cool_max
+                    Bullet(bx + dx * 3, by + dy * 3, t.dir, "enemy",
+                           speed=BOSS_BULLET_SPEED, power=1, kind="boss"))
+                t.cool = t.cool_max
+            return
+
+        # 蓄力预警：原地抖一下 + 飘字，然后朝玩家方向冲过去
+        t.speed = 0.0
+        t.dash_timer = BOSS_CHARGE_DASH * (0.75 if phase == 3 else 1.0)
+        p = self.player
+        if p is not None and p.alive:
+            # 朝玩家所在的大方向冲（取偏差更大的那个轴）
+            ddx = p.cx - t.cx
+            ddy = p.cy - t.cy
+            if abs(ddx) > abs(ddy):
+                t.dir = "right" if ddx > 0 else "left"
+            else:
+                t.dir = "down" if ddy > 0 else "up"
+        self.add_float(t.cx, t.cy - 22, "冲撞！", (255, 120, 120))
+        self.shake = max(self.shake, 0.5)
+        self.sfx.play("tick")

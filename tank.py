@@ -121,17 +121,18 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.particles = []
         self.floaters = []
         self.powerups = []
-        self.pending_spawns = 6 + idx * 2
-        # 每 5 关一场 Boss 战（第 5/10/15… 关），杂兵数量减半，Boss 单独出场
-        self.boss_level = (idx + 1) % 5 == 0
+        self.pending_spawns = ENEMY_BASE + idx * ENEMY_PER_LEVEL
+        # 每 BOSS_LEVEL_STEP 关一场 Boss 战（第 5/10/15… 关），杂兵数量减半
+        self.boss_level = (idx + 1) % BOSS_LEVEL_STEP == 0
         if self.boss_level:
-            self.pending_spawns = max(4, (6 + idx * 2) // 2)
+            self.pending_spawns = max(BOSS_PENDING_MIN,
+                                      (ENEMY_BASE + idx * ENEMY_PER_LEVEL) // BOSS_PENDING_DIV)
         self.boss = None
-        self.boss_timer = 1.2 if self.boss_level else 0.0
-        self.spawn_timer = 0.6
+        self.boss_timer = BOSS_APPEAR_DELAY if self.boss_level else 0.0
+        self.spawn_timer = SPAWN_FIRST_DELAY
         self.spawn_pts_i = 0
         self.msg = "第 %d 关" % (idx + 1)
-        self.msg_timer = 1.6
+        self.msg_timer = MSG_LEVEL_TIME
         self.level_done_timer = 0.0
         self._clear_timer = 0.0
         self.base_alive = True
@@ -177,46 +178,70 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
 
     # -- 更新 ---------------------------------------------------------------
     def update(self, dt):
+        """一帧的编排：时间 → 状态分流 → 玩家 → 敌人 → 世界结算。
+
+        拆成节拍方法只是为了让每个环节能被单独读、单独测；
+        调用顺序与拆分前逐行一致（baseline.py 逐帧哈希可验证）。
+        """
         k = dt * FPS
-        self._t_now = self._t_now + dt if hasattr(self, "_t_now") else dt
-        if self.msg_timer > 0:
-            self.msg_timer -= dt
-        self.shake = max(0.0, self.shake - dt * 6)
+        self._tick_clock(dt)
 
         # 过关倒计时必须在暂停判定之前处理，否则状态机卡死在 levelclear
         if self.state == "levelclear":
-            self._update_particles(dt, k)
-            self._clear_timer -= dt
-            if self._clear_timer <= 0:
-                self.msg_timer = 0
-                self.load_level(self.level + 1)
-                self.state = "playing"
+            self._tick_levelclear(dt, k)
             return
 
         if self.state != "playing" or self.paused:
             self._update_particles(dt, k)
             return
 
-        # 玩家
-        p = self.player
-        if p is not None and p.alive:
-            keys = pygame.key.get_pressed()
-            move_dir = None
-            if keys[pygame.K_UP] or keys[pygame.K_w]:
-                move_dir = "up"
-            elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
-                move_dir = "down"
-            elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
-                move_dir = "left"
-            elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
-                move_dir = "right"
-            if move_dir:
-                self.set_dir(p, move_dir)
-                self.move(p, k)
-            if keys[pygame.K_SPACE] or keys[pygame.K_j] or keys[pygame.K_k]:
-                self.fire(p)
+        self._tick_player(dt, k)
+        self._tick_tank_timers(dt)
+        self._tick_enemies(dt, k)
+        self._tick_world(dt, k)
 
-        # 冷却 / 无敌 / 加速时限
+    def _tick_clock(self, dt):
+        """全局计时：提示文字寿命、震屏衰减、供目标缓存用的累计时钟。"""
+        self._t_now = self._t_now + dt if hasattr(self, "_t_now") else dt
+        if self.msg_timer > 0:
+            self.msg_timer -= dt
+        self.shake = max(0.0, self.shake - dt * 6)
+
+    def _tick_levelclear(self, dt, k):
+        """过关界面：只跑粒子与倒计时，到点进下一关。"""
+        self._update_particles(dt, k)
+        self._clear_timer -= dt
+        if self._clear_timer <= 0:
+            self.msg_timer = 0
+            self.load_level(self.level + 1)
+            self.state = "playing"
+
+    def _tick_player(self, dt, k):
+        """读键盘驱动玩家坦克。TANK_AUTO 时不走这里，由 _smoke_input 直接写方向。"""
+        p = self.player
+        if p is None or not p.alive:
+            return
+        keys = pygame.key.get_pressed()
+        move_dir = None
+        if keys[pygame.K_UP] or keys[pygame.K_w]:
+            move_dir = "up"
+        elif keys[pygame.K_DOWN] or keys[pygame.K_s]:
+            move_dir = "down"
+        elif keys[pygame.K_LEFT] or keys[pygame.K_a]:
+            move_dir = "left"
+        elif keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+            move_dir = "right"
+        if move_dir:
+            self.set_dir(p, move_dir)
+            self.move(p, k)
+        else:
+            # 没有方向输入时，冰面上会继续滑一段（slide 由 move() 点燃）
+            self._slide_step(p, dt)
+        if keys[pygame.K_SPACE] or keys[pygame.K_j] or keys[pygame.K_k]:
+            self.fire(p)
+
+    def _tick_tank_timers(self, dt):
+        """每辆车的冷却 / 护盾 / 受击闪白 / 加速时限。"""
         for t in self.tanks:
             if t.cool > 0:
                 t.cool -= dt
@@ -235,7 +260,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             if self.combo_timer <= 0:
                 self.combo = 0
 
-        # 敌人 AI
+    def _tick_enemies(self, dt, k):
+        """敌人 AI：思考 → 让行/寻路 → 移动 → 卡位救援 → 开火。"""
         for t in self.tanks:
             if t.kind == "player" or not t.alive:
                 continue
@@ -258,14 +284,14 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             if blocked:
                 t.stuck += dt
                 t.think = min(t.think, 0.05)
-                if t.stuck > 0.6:
+                if t.stuck > STUCK_CLEAR_PATH:
                     t.path = []          # 长时间卡死才清路径重算
                     t.path_timer = 0.0
-                if t.stuck > 1.2 and t.rescue_cd <= 0:
-                    # 超过 1.2 秒完全动不了：判定为真卡位，强制救援并记账
+                if t.stuck > STUCK_RESCUE and t.rescue_cd <= 0:
+                    # 超过 STUCK_RESCUE 秒完全动不了：判定为真卡位，强制救援并记账
                     # rescue_cd 防止救援失败时每帧重复计数
                     self.stuck_events += 1
-                    t.rescue_cd = 0.5
+                    t.rescue_cd = RESCUE_COOLDOWN
                     self._unstick(t)
                     t.think = random.uniform(0.15, 0.35)
             else:
@@ -280,10 +306,11 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             elif t.cool <= 0:
                 if self._brick_ahead(t):
                     self.fire(t)
-                elif random.random() < 0.014 * k and self._aims_at_target(t):
+                elif random.random() < ENEMY_FIRE_CHANCE * k and self._aims_at_target(t):
                     self.fire(t)
 
-        # 子弹
+    def _tick_world(self, dt, k):
+        """子弹 / 粒子 / 道具 / 出兵 / 重生 / 清理 / 过关判定。"""
         self.update_bullets(dt, k)
         self._update_particles(dt, k)
         self._update_powerups(dt)
@@ -296,11 +323,13 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             if self.boss_timer <= 0:
                 self._spawn_boss()
         alive_enemies = sum(1 for t in self.tanks if t.alive and t.kind != "player")
-        max_alive = 3 + (1 if self.level >= 1 else 0)
-        if self.pending_spawns > 0 and alive_enemies < min(4, max_alive) and self.spawn_timer <= 0:
+        max_alive = MAX_ALIVE_BASE + (1 if self.level >= MAX_ALIVE_BONUS_LEVEL else 0)
+        if (self.pending_spawns > 0 and alive_enemies < min(MAX_ALIVE_HARD_CAP, max_alive)
+                and self.spawn_timer <= 0):
             if self.spawn_enemy():
                 self.pending_spawns -= 1
-                self.spawn_timer = max(0.9, 2.4 - self.level * 0.15)
+                self.spawn_timer = max(SPAWN_INTERVAL_MIN,
+                                       SPAWN_INTERVAL_BASE - self.level * SPAWN_INTERVAL_STEP)
 
         # 玩家重生
         if self.player is not None and not self.player.alive:
@@ -317,12 +346,12 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         # 过关判定
         if self.pending_spawns <= 0 and alive_enemies == 0 and self.state == "playing":
             self.level_done_timer += dt
-            if self.level_done_timer > 1.2:
+            if self.level_done_timer > LEVEL_DONE_DELAY:
                 self.sfx.play("clear")
                 self.state = "levelclear"
                 self.msg = "第 %d 关 通过！" % (self.level + 1)
                 self.msg_timer = 99
-                self._clear_timer = 1.8
+                self._clear_timer = LEVELCLEAR_DELAY
         else:
             self.level_done_timer = 0.0
 
