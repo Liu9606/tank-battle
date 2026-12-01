@@ -54,6 +54,9 @@ class Tank:
         self.tg = None
         self.tg_until = 0.0
         self.rescue_cd = 0.0
+        # 兵种分工：front（正面推进）/ left / right（侧翼包抄）。
+        # 没有分工时所有车盯同一个点，会在单格通道里排成一列互相顶。
+        self.role = "front"
         # 狙击手蓄力 / 轰炸兵自爆倒计时 / 冰面滑行
         self.charge = 0.0
         self.fuse = 0.0

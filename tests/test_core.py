@@ -55,10 +55,10 @@ def _with_base(grid, col=6, row=12):
 
 
 # ---------------------------------------------------------------------------
-# 1. 关卡数据：保证 10 张图都能正常加载、出生点不被堵、区域连通
+# 1. 关卡数据：保证每张图都能正常加载、出生点不被堵、区域连通
 # ---------------------------------------------------------------------------
 def test_levels_are_13x13():
-    assert len(G.LEVELS) == 10
+    assert len(G.LEVELS) >= 15, "关卡被删掉了？"
     for i, rows in enumerate(G.LEVELS):
         assert len(rows) == G.ROWS, "第 %d 关行数不对" % (i + 1)
         for row in rows:
@@ -1357,3 +1357,148 @@ def test_overlay_hides_bright_tiles_on_every_panel(game):
         game.draw()
         px = game.screen.get_at((cx, cy))[:3]
         assert max(px) <= 24, "%s 面板透出地块 %r" % (state, px)
+
+# ---- 21. 难度曲线与敌人分工 ----
+
+
+def _base_pick_rate(game, tank, n=4000, seed=99):
+    """统计 _target_pos 选中基地的比例（目标缓存要清掉，否则只抽一次）。"""
+    bcx = G.BASE_CELL[0] * C.TILE + C.TILE / 2
+    bcy = G.BASE_CELL[1] * C.TILE + C.TILE / 2
+    random.seed(seed)
+    hit = 0
+    for _ in range(n):
+        tank.tg = None
+        tank.tg_until = 0.0
+        tx, ty = game._target_pos(tank)
+        if (tx, ty) == (bcx, bcy):
+            hit += 1
+    return hit / n
+
+
+def test_base_weight_actually_scales_with_level(game):
+    """基地权重必须真的随关卡上升。
+
+    历史缺陷：抽签写成 `roll = random(); 累加权重; 抽不到就取列表最后一项`，
+    而两个权重加起来在 0.84~1.18 之间浮动 —— 小于 1 的那部分全算给了基地。
+    实测第 1 关和第 11 关的基地被选中率都是 22%，难度曲线从未生效。
+    """
+    tank = G.Tank(*G.cell_xy(0, 0), "normal", "up")
+    game.tanks = [game.player, tank]
+
+    game.level = 0
+    low = _base_pick_rate(game, tank)
+    game.level = 8
+    high = _base_pick_rate(game, tank)
+
+    assert low < 0.12, "第 1 关敌人不该有 %d%% 直接去推基地" % (low * 100)
+    assert high > 0.30, "高关卡基地被选中率只有 %d%%，难度曲线没生效" % (high * 100)
+    assert high > low * 2.5, "关卡上升后基地权重涨得太弱"
+
+
+def test_target_pick_is_still_reproducible(game):
+    """归一化不能把随机抽签搞成确定值，否则敌人行为会僵化。"""
+    tank = G.Tank(*G.cell_xy(0, 0), "normal", "up")
+    game.tanks = [game.player, tank]
+    game.level = 5
+    a = _base_pick_rate(game, tank, n=800, seed=11)
+    b = _base_pick_rate(game, tank, n=800, seed=11)
+    assert a == b, "同种子必须复现"
+    assert 0.0 < a < 1.0, "抽签结果不该是常数"
+
+
+def test_hidden_player_shifts_weight_to_base(game):
+    """玩家藏进草里后，基地应变成唯一目标（权重归一化不能把这条搞坏）。"""
+    _make_all_grass(game)
+    p = _put_player(game, 0, 0)
+    p.reveal = 0.0
+    tank = G.Tank(*G.cell_xy(12, 12), "normal", "up")
+    game.tanks = [p, tank]
+    assert game.hidden_from(tank) is True
+    game.level = 0
+    assert _base_pick_rate(game, tank, n=500) == 1.0, "玩家消失后基地必须 100%"
+
+
+def test_spawned_tanks_get_spread_roles(game):
+    """同屏敌人不能全走同一条路：必须真的分出侧翼包抄的两队。"""
+    game.tanks = [game.player]
+    game.pending_spawns = 12
+    roles = []
+    for _ in range(12):
+        game.spawn_enemy()
+        if game.tanks:
+            roles.append(game.tanks[-1].role)
+    assert set(roles) == {"front", "left", "right"}, "分工没生效：%r" % (roles,)
+    assert roles.count("front") == 6, "正面推进不该占满全场"
+    assert roles.count("left") == 3 and roles.count("right") == 3, "两翼兵力不均衡"
+
+
+def test_role_offset_moves_target_sideways(game):
+    """侧翼分工必须真的把目标点横向挪开，否则分工只是标签。
+
+    这里把 `_target_pos` 钉死成常量：它内部每调一次都会抽签（玩家 vs 基地），
+    三次分别调用会抽到不同目标，两侧偏移就失去可比性 —— 第一版测试正是
+    因此误判成「代码没分两侧」（front 抽到基地 208、left 抽到玩家 176）。
+    """
+    tank = G.Tank(*G.cell_xy(6, 0), "normal", "down")
+    game.tanks = [game.player, tank]
+    fx0, fy0 = 208.0, 272.0
+    game._target_pos = lambda t: (fx0, fy0)
+
+    tank.role = "front"
+    fx, fy = game._role_target(tank)
+    tank.role = "left"
+    lx, ly = game._role_target(tank)
+    tank.role = "right"
+    rx, ry = game._role_target(tank)
+
+    assert (fx, fy) == (fx0, fy0), "正面推进不该改目标"
+    assert lx == fx0 - C.TILE * 2, "左侧包抄点应左移 2 格"
+    assert rx == fx0 + C.TILE * 2, "右侧包抄点应右移 2 格"
+    assert lx < fx < rx, "左右包抄点没分到目标两侧"
+    assert ly == fy == ry, "包抄只该横向偏移，不该改纵向"
+
+
+def test_role_offset_stays_inside_field(game):
+    """包抄点必须夹在场地内，否则 BFS 目标会落到图外。"""
+    tank = G.Tank(*G.cell_xy(0, 0), "normal", "down")
+    game.tanks = [game.player, tank]
+    p = _put_player(game, 0, 6)
+    for role in ("left", "right"):
+        tank.role = role
+        tank.tg = None
+        tank.tg_until = 0.0
+        x, y = game._role_target(tank)
+        assert 0 <= x < C.PW, "%s 包抄点 x=%r 越界" % (role, x)
+        assert 0 <= y < C.PH, "%s 包抄点 y=%r 越界" % (role, y)
+
+
+def test_bfs_path_falls_back_when_role_cell_unreachable(game):
+    """包抄点被钢块围死时，必须退回正面目标，不能让敌人在原地发呆。
+
+    注意基地本身是 HARD，BFS 永远到不了 —— 第一版测试把基地当目标格，
+    结果「退回成功」也返回空路径，误判成代码没兜底。
+    """
+    game.grid = [[C.STEEL for _ in range(C.COLS)] for _ in range(C.ROWS)]
+    for r in range(C.ROWS):
+        game.grid[r][6] = C.EMPTY          # 只留中间一条竖走廊
+    p = _put_player(game, 6, 6)            # 目标在走廊内
+    tank = G.Tank(*G.cell_xy(6, 0), "normal", "down")
+    game.tanks = [p, tank]
+    # 钉死正面目标：_target_pos 会抽签选玩家或基地，抽到基地时这局的
+    # 期望落点就不是玩家所在格了
+    game._target_pos = lambda t: (p.cx, p.cy)
+
+    # 左侧包抄点 = 目标左移 2 格 = 第 4 列，那里是钢块
+    tank.role = "left"
+    tank.tg = None
+    tank.tg_until = 0.0
+    tank_cell = (6, 0)
+    goal_cell = (int(p.cx) // C.TILE, int(p.cy) // C.TILE)
+    assert goal_cell == (6, 6), "玩家应站在走廊里，实际 %r" % (goal_cell,)
+    assert game._bfs_to(tank_cell, goal_cell), "正面目标本身必须可达（前提）"
+    assert game._bfs_to(tank_cell, (4, 6)) == [], "第 4 列应是钢块（前提）"
+
+    path = game._bfs_path(tank)
+    assert path, "退回正面目标后必须还能找到路"
+    assert path[-1] == goal_cell, "退回后应抵达玩家所在格，实际 %r" % (path[-1],)

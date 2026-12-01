@@ -144,6 +144,20 @@ MUTATIONS = [
      "        overlay.fill((0, 0, 0, 248))",
      "        overlay.fill((0, 0, 0, 190))",
      "overlay_hides"),
+    # 第十二轮：基地权重归一化。退回「roll 不乘 total」的老写法后，
+    # 基地被选中率恒为 1-0.78=22%，难度曲线失效，第 1 关和第 15 关一样。
+    ("目标抽签不归一化（难度曲线失效）",
+     "ai.py",
+     "        roll = random.random() * total",
+     "        roll = random.random()",
+     "base_weight"),
+    # 第十二轮：敌人分工。全塞成 front 之后所有车盯同一个点，
+    # 会在单格通道里排成一列互相顶。
+    ("敌人分工全部退回正面（都挤同一条路）",
+     "spawner.py",
+     '        t.role = ("front", "left", "front", "right")[self.spawn_role_i % 4]',
+     '        t.role = "front"',
+     "spread_roles"),
 ]
 
 

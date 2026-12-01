@@ -123,6 +123,11 @@ class SpawnMixin:
             kind = "fast" if roll < 0.45 else "normal"
         t = Tank(x, y, kind, random.choice(["down", "down", "left", "right"]))
         t.shield = SPAWN_SHIELD
+        # 分工：同屏敌人不要全走同一条路。
+        # 历史现象：4 台敌人在单格通道里排成一列互相顶，让行只能缓解不能根治。
+        # 按出场顺序轮流分 正面 / 左包抄 / 右包抄，一半兵力走侧翼。
+        t.role = ("front", "left", "front", "right")[self.spawn_role_i % 4]
+        self.spawn_role_i = (self.spawn_role_i + 1) % 4
         self.tanks.append(t)
         self.boom(t.cx, t.cy, 10, color=(160, 220, 255))
         return True

@@ -204,6 +204,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.boss_timer = BOSS_APPEAR_DELAY if self.boss_level else 0.0
         self.spawn_timer = SPAWN_FIRST_DELAY
         self.spawn_pts_i = 0
+        self.spawn_role_i = 0
         self.msg = "第 %d 关" % (idx + 1)
         self.msg_timer = MSG_LEVEL_TIME
         self.level_done_timer = 0.0

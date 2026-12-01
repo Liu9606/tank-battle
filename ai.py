@@ -72,7 +72,14 @@ class AIMixin:
 
     def _target_pos(self, t):
         """按权重选当前追击目标（玩家优先，关卡越高越倾向基地）。
-        目标缓存 1.2 秒，避免每次 BFS 重算时目标乱跳导致路径抖动。"""
+        目标缓存 1.2 秒，避免每次 BFS 重算时目标乱跳导致路径抖动。
+
+        权重必须**归一化**后再抽签。以前写法是 roll=random() 累加权重、
+        抽不到就落到列表最后一项，结果最大权重 0.78 + 基地 0.06~0.40 加起来
+        从 0.84 到 1.18 不等：小于 1 的部分全部算给基地。实测基地被选中率
+        恒为 22%，跟关卡数毫无关系（第 1 关和第 11 关一模一样），
+        「后期敌人更想推基地」这条难度曲线从来没生效过。
+        """
         now = getattr(self, "_t_now", 0.0)
         if getattr(t, "tg", None) is not None and now < getattr(t, "tg_until", 0):
             return t.tg
@@ -87,7 +94,8 @@ class AIMixin:
         base_w = BASE_WEIGHT_BASE + self.level * BASE_WEIGHT_STEP
         targets.append((bcx, bcy, min(BASE_WEIGHT_CAP, base_w)))
 
-        roll = random.random()
+        total = sum(g[2] for g in targets)
+        roll = random.random() * total
         acc = 0.0
         pick = targets[-1]
         for g in targets:
@@ -98,6 +106,25 @@ class AIMixin:
         t.tg = (pick[0], pick[1])
         t.tg_until = now + 1.2
         return t.tg
+
+    def _role_target(self, t):
+        """同一波敌人的分工：别让所有车都盯着同一个点走同一条路。
+
+        历史现象：同屏 4 台敌人在单格通道里排成一列互相顶，
+        `_yield_dir` 只能让行，没法解决「大家都在同一格排队」。
+        这里按坦克编号做固定偏移：一半兵力去包抄（瞄准玩家/基地的侧翼），
+        另一半维持正面推进。偏移量随编号固定，不会每帧抖动。
+        """
+        tx, ty = self._target_pos(t)
+        role = getattr(t, "role", None)
+        if role is None:
+            return tx, ty
+        off = TILE * 2
+        if role == "left":
+            return max(TILE, tx - off), ty
+        if role == "right":
+            return min(PW - TILE, tx + off), ty
+        return tx, ty
 
     def _bfs_to(self, start, goal):
         """通用格子 BFS，返回从 start 到 goal 的格子路径（含 goal，不含 start）。"""
@@ -134,13 +161,26 @@ class AIMixin:
     def _bfs_path(self, t):
         """从坦克所在格 BFS 到目标格。砖块是可打穿的，按 HARD 判定会绕远，
         所以这里用两段式：先按 HARD(钢/基地) 找路，找不到再退化。
-        这样敌人既有寻路能力，又不会因为砖墙逻辑死锁。"""
-        tx, ty = self._target_pos(t)
-        goal = (min(COLS - 1, max(0, int(tx) // TILE)),
-                min(ROWS - 1, max(0, int(ty) // TILE)))
+        这样敌人既有寻路能力，又不会因为砖墙逻辑死锁。
+
+        带分工的坦克（role=left/right）先试包抄点；包抄点进不去
+        （落在墙上、或绕不过钢块）就退回正面目标，不让分工把人卡死。
+        """
         start = (min(COLS - 1, max(0, int(t.cx) // TILE)),
                  min(ROWS - 1, max(0, int(t.cy) // TILE)))
-        return self._bfs_to(start, goal)
+
+        def _path_to(tx, ty):
+            goal = (min(COLS - 1, max(0, int(tx) // TILE)),
+                    min(ROWS - 1, max(0, int(ty) // TILE)))
+            return self._bfs_to(start, goal)
+
+        tx, ty = self._role_target(t)
+        if (tx, ty) != self._target_pos(t):
+            path = _path_to(tx, ty)
+            if path:
+                return path
+        tx, ty = self._target_pos(t)
+        return _path_to(tx, ty)
 
     def _aims_at_target(self, t):
         """粗判开火是否有意义：正前方通路上没有自家子弹、且大致对得上目标轴"""
