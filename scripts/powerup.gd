@@ -65,7 +65,13 @@ func _collect(game) -> void:
 		"life":
 			game.lives = mini(game.lives + 1, GameConfig.MAX_LIVES)
 	game.score += 500
+	sfx_play("powerup", -4.0)
 	queue_free()
+
+func sfx_play(name: String, vol: float = 0.0, pitch: float = 1.0) -> void:
+	var s = get_node_or_null("/root/Sfx")
+	if s:
+		s.play(name, vol, pitch)
 
 func _find_game() -> Node:
 	var p := get_parent()

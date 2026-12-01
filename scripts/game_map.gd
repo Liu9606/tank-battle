@@ -192,6 +192,14 @@ func _make_floor() -> void:
 	var mat := _mat(Color(0.16, 0.18, 0.2))
 	var mi := _mesh_instance(_box_mesh(Vector3(w, 0.2, h)), mat, Vector3(0, -0.1, 0))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 棋盘格微色差网格
+	var alt := _mat(Color(0.19, 0.21, 0.23))
+	for r in map_rows:
+		for c2 in map_cols:
+			if (r + c2) % 2 == 0:
+				var p := world_of(c2, r)
+				var m2 := _mesh_instance(_box_mesh(Vector3(TILE, 0.02, TILE)), alt, Vector3(p.x, 0.01, p.z))
+				m2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func base_positions() -> Array:
 	return base_nodes

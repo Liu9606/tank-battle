@@ -64,6 +64,10 @@ restart={
 
 3d/default_gravity=0.0
 
+[autoload]
+
+Sfx="*res://scripts/sfx.gd"
+
 [rendering]
 
 renderer/rendering_method="mobile"

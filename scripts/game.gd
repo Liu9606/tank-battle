@@ -36,6 +36,14 @@ var cam_yaw := 0.0
 
 const SAVE_PATH_RES := "user://save.json"
 
+var _sfx_node: Node = null
+
+func sfx_play(name: String, vol: float = 0.0, pitch: float = 1.0) -> void:
+	if _sfx_node == null:
+		_sfx_node = get_node_or_null("/root/Sfx")
+	if _sfx_node:
+		_sfx_node.play(name, vol, pitch)
+
 func _ready() -> void:
 	randomize()
 	_load_save()
@@ -98,6 +106,7 @@ func _load_level(p_level: int) -> void:
 		_spawn_boss(p_level)
 
 func _spawn_boss(p_level: int) -> void:
+	sfx_play("boss", -2.0)
 	var form := "cannon" if (p_level / 5) % 2 == 1 else "charger"
 	var boss := Tank.new()
 	add_child(boss)
@@ -182,6 +191,7 @@ func _update_playing(delta: float) -> void:
 	if enemies_left <= 0 and pending_spawns <= 0:
 		state = State.LEVEL_CLEAR
 		clear_timer = 2.0
+		sfx_play("levelclear", -2.0)
 		hud.show_level_clear(level)
 		_save_weapon_carry()
 
@@ -309,6 +319,7 @@ func _fire_dir(t: Tank, dir: Vector3, speed: float) -> void:
 	if not t.can_fire():
 		return
 	t.fire_cd = t.fire_interval
+	sfx_play("shoot" if t.is_player else "enemy_shoot", -6.0 if t.is_player else -8.0)
 	var shots := 1
 	if t.is_player and t.weapon_level >= 1:
 		shots = 2
@@ -357,6 +368,7 @@ func _update_boss(t: Tank, delta: float, player_cell: Vector2i, _unused) -> void
 					_fire_dir(t, d, GameConfig.ENEMY_BULLET_SPEED)
 
 func _bomber_explode(t: Tank) -> void:
+	sfx_play("explode", -2.0)
 	# 清空周围 9 格砖块
 	var c := map.world_to_cell(t.global_position)
 	for dx in [-1, 0, 1]:
@@ -372,6 +384,7 @@ func _bomber_explode(t: Tank) -> void:
 	t.take_damage(99)   # 自毁
 
 func on_bullet_hit_tile(b: Bullet, cell: Vector2i, destroyed: bool) -> void:
+	sfx_play("brick" if destroyed else "hit", -8.0)
 	if b.from_player and destroyed:
 		if map.get_tile(cell.x, cell.y) == ".":
 			score += 50   # 钢块击破 +50
@@ -387,6 +400,9 @@ func on_bullet_hit_tank(b: Bullet, t: Tank) -> void:
 		_register_kill(t)
 
 func _register_kill(t: Tank) -> void:
+	sfx_play("explode", -3.0)
+	if combo >= 2:
+		sfx_play("combo", -4.0, 1.0 + 0.1 * mini(combo, 8))
 	kills += 1
 	combo += 1
 	combo_timer = GameConfig.COMBO_WINDOW
@@ -403,6 +419,7 @@ func _on_enemy_died(t: Tank) -> void:
 	tanks.erase(t)
 
 func _on_player_died(_t: Tank) -> void:
+	sfx_play("explode", 0.0)
 	combo = 0
 	lives -= 1
 	player.weapon_level = maxi(0, player.weapon_level - 1)   # 死亡掉一级
@@ -413,6 +430,7 @@ func _on_player_died(_t: Tank) -> void:
 		best_level = maxi(best_level, level)
 		total_kills += kills
 		_save_data()
+		sfx_play("gameover", -2.0)
 		hud.show_game_over(score, best_score)
 	else:
 		# 重生
@@ -443,6 +461,7 @@ func _advance_state() -> void:
 				best_level = maxi(best_level, level)
 				total_kills += kills
 				_save_data()
+				sfx_play("victory", -2.0)
 				hud.show_victory(score)
 			else:
 				level += 1

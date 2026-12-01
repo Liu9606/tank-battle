@@ -15,12 +15,12 @@ const NORMAL_FRICTION := 18.0
 # ---- 子弹 ----
 const BULLET_SPEED := 30.0
 const BULLET_LIFE := 2.5
-const FIRE_CD := 0.35                # 开火冷却
+const FIRE_CD := 0.30                # 开火冷却
 const BULLET_DMG := 1
 
 # ---- 敌人基础 ----
 const ENEMY_FIRE_CD := 1.2
-const ENEMY_BULLET_SPEED := 22.0
+const ENEMY_BULLET_SPEED := 16.0
 
 # ---- 6 种敌人（hp, speed, score, color, drop_rate, fire_cd）----
 const ENEMIES := {
