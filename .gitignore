@@ -1,2 +1,4 @@
 .godot/
 *.tmp
+smoke*.gd
+smoke*.gd.uid
