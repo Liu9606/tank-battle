@@ -8,7 +8,7 @@ import random
 import pygame
 
 from config import *          # noqa: F401,F403
-from levels import ENEMY_SPAWNS, PLAYER_SPAWN, BASE_CELL, cell_xy
+from levels import ENEMY_SPAWNS, PLAYER_SPAWN, cell_xy
 from entities import Tank
 
 
@@ -31,7 +31,6 @@ class SpawnMixin:
         self.player = p
 
     def spawn_enemy(self):
-        alive_enemies = [t for t in self.tanks if t.alive and t.kind != "player"]
         # 选一个空的位置
         order = ENEMY_SPAWNS[self.spawn_pts_i:] + ENEMY_SPAWNS[:self.spawn_pts_i]
         self.spawn_pts_i = (self.spawn_pts_i + 1) % len(ENEMY_SPAWNS)

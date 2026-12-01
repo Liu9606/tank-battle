@@ -6,6 +6,72 @@
 
 ## [未发布]
 
+### 新增（第九轮：体检与压力自检）
+- **通关结局 `victory`**：第 10 关清空后不再回卷循环，进入独立通关面板
+  （最终得分 / 最高纪录 / 按 Enter 再来一轮）。`load_level` 对索引做上下界夹紧。
+- `soak100.py`：100 轮压力自检（默认每轮上限 2400 帧）。七类判据：崩溃、卡位兜底计数非零、
+  关卡号/生命/武器越界、实体列表异常膨胀、未知状态、过关面板不推进、单帧超 50ms。
+- 15 条 pytest（第 19 组「体检轮」）：武器掉级跨死亡、脏存档 8 种形态、
+  `safe_int` 脏类型、通关不循环、HUD 关卡号不越界、炸弹不秒 Boss。
+- `resources.safe_int()`：统一兜底存档字段解析，包 `TypeError/ValueError/OverflowError` 并夹上下界。
+
+### 变更（第九轮）
+- **参数外置补全**：`BOMB_BOSS_DAMAGE = 8` 进 `config.py`。
+- **lint 清零**：pyflakes 真实信号 26 → 0。`tank.py` 对外公开名（`Tank`/`Bullet`/`Powerup`/
+  `cell_xy`/`ENEMY_SPAWNS`/`PLAYER_SPAWN`/`save_dir`）改用 `import entities as _entities` +
+  模块级赋值再导出，避免 from-import 的「imported but unused」。
+- `tank.py` 657 → 598 行：删 5 个拆分后无内容的段标题，并把 ≥3 连续空行压成 1 个（去掉 38 行）。
+
+### 修复（第九轮：五个真缺陷）
+- **武器掉级失效**：`kill_tank` 只写 `_carry_weapon`（跨关用），`spawn_player` 读 `_keep_weapon`
+  （本关复活用），两个变量各记一半 → 二级武器被打死复活回到 0 级。现在两个同时写，
+  吃星时也同步 `_keep_weapon`。
+- **第 10 关后无限循环**：`load_level` 用 `idx % len(LEVELS)` 取图但关卡号继续累加，
+  HUD 显示「关卡 11 / 10」且永远打不完 → 改为最后一关清空进 `victory`。
+- **脏存档导致打不开游戏**：`int(x or 0)` 只挡 `None`/`0`，`{"best": "abc"}` 抛 `ValueError`、
+  `{"best": Infinity}` 抛 `OverflowError`、`{"best": {}}` 抛 `TypeError`，且这段在 `Game()`
+  构造里等于双击闪退 → 统一走 `safe_int()`。
+- **炸弹秒杀 Boss**：`P_BOMB` 的 `victims` 把 Boss 也算进去，抽到炸弹等于跳过整场 Boss 战
+  → Boss 排除在外，只掉 `BOMB_BOSS_DAMAGE = 8` 血。
+- **exe 与源码不一致**：`dist\坦克大战.exe` 比源码旧 29 分钟，第九轮改动全没进包 → 重新打包并核对时间戳。
+
+### 修复（变异测试自身）
+- 「mixer 通道数退回默认 8」这条变异在 `run_tests.bat` 里报「漏掉」，单独跑却能抓到。
+  根因是 **CPython 的 pyc 失效判据只看「源文件 mtime（整秒）+ 字节数」**，而这条变异
+  改的是等长字符串（`CHANNELS = 16` → `CHANNELS = 8`），前一步 pytest 刚写的 `.pyc`
+  在同一秒内仍被判为有效，于是加载了旧字节码，变异等于没生效。
+  修法：`mutate_test.py` 每次变异前清 `__pycache__`，并对子进程设 `PYTHONDONTWRITEBYTECODE=1`。
+  修后 `run_tests.bat` 内也稳定 23/23。
+
+### 新增（第十轮：手感与工程兜底 A–F）
+- **A `--windowed` 崩溃兜底**：`console=False` 下 `sys.stdout/stderr` 是 `None`，崩溃完全静默。
+  现在在 `import pygame` 之前装兜底：空流替换成 devnull，`sys.excepthook` 追加写
+  `%LOCALAPPDATA%\坦克大战\crash.log`。
+- **B mixer 通道 8 → 16**：`Sfx.CHANNELS=16`、`RESERVED=2`，`boom`/`die` 走两个专用轮转通道；
+  `pre_init` 移到 `pygame.init()` 之前才真正生效（原位置在 init 之后，缓冲一直是默认值）。
+- **C 震屏**：从逐帧 `random.uniform` 白噪声改成两路正弦叠加 + 微量噪声，`shake` 改指数衰减。
+- **D 连杀音阶**：预生成 13 级方波（基频 320Hz，每级 +1 半音），`play_combo(n)` 按下标取。
+- **E 结算等爆炸**：`_request_game_over()` 幂等排队 + `_tick_over_pending()` 倒计时，
+  排队期间不判过关。基地被毁后先播完爆炸再弹面板。
+- **F 输入缓冲**：0.12 秒的 `INPUT_BUFFER`，格点前的方向键输入不再丢失；
+  冷却中按住开火键，冷却一结束立刻打出。
+
+### 修复（第十轮：渲染层污染玩法随机流）
+- A–F 落地后行为基线五个场景的**逻辑轨迹**全变。查了五个探针才定位到：`_shake_offset` 用
+  模块级 `random` 取噪声，而震屏时长受 E 项影响，于是 `draw()` 消耗随机数的次数变了，
+  全局随机流整体错位，敌人 AI 决策跟着全变。**画面效果在悄悄改写玩法随机流。**
+- 修法：渲染层用自己的 `self._rng_render = random.Random(20260228)`。
+- 补两条测试钉死这条边界：`test_draw_does_not_consume_global_random`（同种子下 draw 前后
+  `getstate()` 必须相等）与 `test_draw_is_side_effect_free_for_gameplay_state`。
+- 变异测试加第 23 条「震屏噪声退回全局 random」，确保这条规则不会被无意改回。
+
+### 测试（第十轮）
+- 11 条 pytest（第 17 组「打击反馈与工程兜底」）：crash.log 路径可写、无流环境不崩、
+  mixer 通道数、combo 音阶单调、震屏正弦与指数衰减、震屏不是白噪声、输入缓冲记忆与过期、
+  结算延迟到爆炸播完、结算排队幂等。
+- 变异测试 15 → **23** 条，涵盖震屏白噪声/线性衰减、结算立即/不幂等、输入缓冲归零、
+  combo 单级、mixer 通道退回、渲染偷抽全局随机。
+
 ### 新增
 - **Boss 双形态**：炮击型（`cannon`）与冲撞型（`charger`）按关卡交替出场。
   冲撞型会蓄力预警后高速突进，命中无护盾玩家直接判死；阶段 3 蓄力更短、冷却更短。

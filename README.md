@@ -110,7 +110,7 @@ Boss 有两种形态，**按关卡交替出场**，外观也不同：
 
 ```
 tank-battle/
-├── tank.py              入口：Game 主状态机 / 事件 / 主循环（约 456 行）
+├── tank.py              入口：Game 主状态机 / 事件 / 主循环（约 554 行）
 ├── config.py            常量：尺寸 / 地块类型 / 调色板 / 敌人表 / 道具 / 武器
 ├── levels.py            10 张关卡地图 + 字符映射 + 格子坐标换算
 ├── resources.py         字体加载、程序合成音效、存档读写、窗口图标
@@ -128,8 +128,8 @@ tank-battle/
 ├── validate_levels.py   关卡地图校验（尺寸/基地/出生点/连通性/水域割裂）
 ├── baseline.py          行为基线快照（重构前后逐帧比对逻辑 + 像素哈希）
 ├── analyze_structure.py 列出各类/函数起止行与行数（评估拆分工作量）
-├── tests/test_core.py   pytest 回归测试（83 条）
-├── mutate_test.py       变异测试（15 条，验证回归测试本身有效）
+├── tests/test_core.py   pytest 回归测试（113 条 / 89 个用例）
+├── mutate_test.py       变异测试（23 条，验证回归测试本身有效）
 ├── run_tests.bat        一键跑完校验 + pytest + 变异测试
 ├── smoke_all.py         十关冒烟（每关 600 帧，CI 里跑）
 ├── pytest.ini           pytest 配置
@@ -141,7 +141,11 @@ tank-battle/
 ├── diag_powerup.py      道具掉落点诊断（格心对齐 + 可达性）
 ├── diag_spawn.py        出兵堵路诊断（三级强清场验证）
 ├── probe_boss.py        Boss 战验收（三阶段 + 血条 + 击杀）
+├── probe_boss2.py       Boss 双形态验收（炮击/冲撞各跑一关）
+├── probe_boss_form.py   Boss 两形态外观对比图（放大 9 倍）
+├── probe_feel.py        手感探针（结算延迟 / crash.log / combo 音阶 / 通道数）
 ├── probe_kinds.py       出兵类型分布探针
+├── soak100.py           100 轮随机压力自检（异常/卡位/越界/泄漏/耗时）
 ├── grab.py              真实窗口截图（DPI 感知 + DwmGetWindowAttribute）
 ├── requirements.txt     运行依赖
 ├── window_icon.png      窗口图标（打包进 exe）
@@ -217,7 +221,7 @@ python validate_levels.py
 ## 回归测试
 
 ```powershell
-python -m pytest          # 83 条，约 12 秒
+python -m pytest          # 113 条，约 9 秒
 python mutate_test.py     # 变异测试，验证这些测试真的能抓 bug
 run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测试
 ```
@@ -245,28 +249,42 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 
 `mutate_test.py` 会故意把源码改成「错误但语法合法」的版本，跑对应测试，期望**至少一个测试失败**。如果改坏了测试还全绿，说明这条测试是假保护。
 
-当前结果：**15/15 个变异全部被抓住**。
+当前结果：**23/23 个变异全部被抓住**。
 
 ```
-[抓到] 水混进 BULLET_BLOCK          2 failed
-[抓到] 去掉 set_dir 的格子对齐       1 failed
-[抓到] 砖块变成 HARD                 2 failed
-[抓到] 狙击手阈值被 heavy 盖住       1 failed
-[抓到] 狙击引信改回衰减式            1 failed
-[抓到] 自爆兵爆炸不再清砖            1 failed
-[抓到] Boss 血量砍到 4               1 failed
-[抓到] 连杀倍率取消                  1 failed
-[抓到] 让行逻辑关掉                  1 failed
-[抓到] 道具落点回到半格              1 failed
-[抓到] 二级武器不再破钢块            1 failed
-[抓到] 道具炸弹不再清场              1 failed
+[抓到] 水混进 BULLET_BLOCK（坦克能隔河互射变成子弹被河挡住）
+[抓到] 去掉 set_dir 的格子对齐（第一轮最贵的 bug）
+[抓到] 砖块变成 HARD（BFS 不敢穿砖墙，敌人不会进攻）
+[抓到] 狙击手阈值被 heavy 盖住（历史实锤：sniper_shots=0）
+[抓到] 狙击引信改回衰减式（一发都打不出）
+[抓到] 自爆兵爆炸不再清砖
+[抓到] Boss 血量砍到 4（三阶段失效）
+[抓到] 连杀倍率取消
+[抓到] Boss 形态不再交替（第 10 关也出炮击型）
+[抓到] 冲撞型 Boss 不再真的冲刺（只留名字）
+[抓到] 冰面惯性滑行关掉（slide 直接清零）
+[抓到] 让行逻辑关掉（对顶死锁回归）
+[抓到] 道具落点回到原始坐标偏移（半格 bug）
+[抓到] 二级武器不再破钢块
+[抓到] 道具炸弹不再清场
+[抓到] 震屏退回白噪声（每帧独立重掷，没有连续方向）
+[抓到] 震屏改成线性衰减（末尾突然停住）
+[抓到] 基地被毁立刻弹结算（爆炸被面板盖住）
+[抓到] 结算排队不幂等（每帧重新排队，永远不结算）
+[抓到] 输入缓冲窗口设成 0（等于没有缓冲）
+[抓到] combo 音阶只生成 1 级（音高永远不变）
+[抓到] mixer 通道数退回默认 8（高潮期音效被丢弃）
+[抓到] 震屏噪声退回全局 random（渲染开始扰动玩法随机流）
 ```
 
 > 变异测试的价值在于「测试也会骗人」。第一版 `test_sniper_charge_latches_and_fires` 里我把玩家放在狙击兵正下方（同列），于是「对轴」条件天然成立，把引信改回衰减式测试照样过——改法是让玩家挪到别的列，并先断言 `not _aims_at_target()`，变异才被抓到。
 
+**另一个坑：变异本身可能没生效。** 「mixer 通道数退回默认 8」这条在 `run_tests.bat` 里报「漏掉」，单独跑 `mutate_test.py` 却能抓到。根因是 CPython 判断 `.pyc` 是否过期只看「源文件 mtime（整秒）+ 字节数」，而这条变异改的是**等长**字符串（`CHANNELS = 16` → `CHANNELS = 8`）：前一步 `pytest` 刚写过缓存，同一秒内长度又没变，解释器就认为缓存有效，直接加载旧字节码——变异等于没生效。修法是每次变异前清 `__pycache__`，并对子进程设 `PYTHONDONTWRITEBYTECODE=1`。**凡是「改完文件跑测试却毫无反应」，先怀疑缓存。**
+
+
 ## 行为基线（重构用）
 
-改代码结构、但要求「行为绝对不变」时用它。83 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
+改代码结构、但要求「行为绝对不变」时用它。113 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
 
 ```powershell
 python baseline.py save     # 改动前存基线
@@ -340,8 +358,25 @@ foreach ($i in 1..10) {
 | `diag_stuck.py` | `python diag_stuck.py 5000` | 逐关跑，检测「敌人连续 2 秒不动」与「道具存活 6 秒仍不可达」，命中时打印现场格子图 |
 | `diag_powerup.py` | `python diag_powerup.py 8000` | 拦截 `maybe_drop`，记录每次掉落坐标、所在格、是否落在格心、玩家 BFS 能否到达 |
 | `diag_spawn.py` | `python diag_spawn.py` | 人为把三个敌人出口堵死（砖块 / 友军 / 恒堵），验证出兵不会永久停摆 |
+| `soak100.py` | `python soak100.py 100 2400` | 100 轮随机关卡 + 随机种子压力跑，检查崩溃 / 卡位兜底计数 / 关卡号越界 / 实体泄漏 / 慢帧 |
 
 三项都通过时输出 `汇总：敌人卡死事件 0 起，道具不可达事件 0 起` 与 `全部通过：堵路不再导致关卡无法结束`。
+
+### 100 轮压力自检
+
+`soak100.py` 是体检轮的产物：每轮随机关卡（循环 10 张图）+ 不同种子，跑到过完关、失败或帧数上限，逐帧检查七类问题——崩溃、卡位兜底计数非零、关卡号/生命/武器越界、实体列表异常膨胀、未知状态、过关面板不推进、单帧耗时超 50ms。
+
+最近一次真实结果：
+
+```
+总帧数 209763   总耗时 235.6s   平均 890.3 帧/秒
+通关(victory) 1 轮 / 100
+[OK] 100 轮全部无异常
+```
+
+「通关 1 轮 / 100」不是失败——单轮上限 2400 帧（40 秒），而清完一关要 30~40 秒，多数轮次是在中途到达帧数上限。**压力测试的目的是找异常，不是证明能通关**；通关率交给 `smoke_all.py` 和逐关长跑。
+
+判据里有一条容易误报：**「跑满帧数时恰好进入过关动画」不算问题**。第一版探针把 `state == "levelclear"` 直接判失败，报了 3 轮；逐个复核后发现 `_clear_timer` 还剩 0.4~1.5 秒、补跑 200 帧就自己推进了（第 10 关会进 `victory`）。改成「没跑满帧数却停在过关面板」才算失败。
 
 ## 防卡位的设计约束
 
@@ -362,8 +397,8 @@ foreach ($i in 1..10) {
 - **敌人 AI**：BFS 寻路 + 加权目标选择。目标按「追玩家 0.78 / 冲基地 0.06 + 关卡加成」加权，且缓存 1.2 秒避免路径抖动；BFS 把砖块视为可通行（能打穿），钢块、水面与基地为硬阻挡；正前方有砖块时主动开炮开路。
 - **关键约束**：敌人转向必须走 `set_dir()` 做格子对齐，直接赋值 `t.dir` 会漂离通道中线、在 1 格宽迷宫必然卡死。
 - **地块分层**：`SOLID`（挡坦克，含水）、`HARD`（挡 BFS，含水钢基地）、`BULLET_BLOCK`（挡子弹，**不含水**）三者分离，所以子弹能飞过河而坦克不能。
-- **状态机**：`menu` / `playing` / `levelclear` / `gameover`，过关倒计时独立于暂停判定，避免卡死。
-- **打包**：PyInstaller onefile + `console=False`，`excludes` 剔除 tkinter/unittest/pydoc 等；**不可排除 `difflib`**，否则 `pygame.font` 在打包后不可用。
+- **状态机**：`menu` / `playing` / `levelclear` / `gameover` / `victory`，过关倒计时独立于暂停判定，避免卡死；第 10 关清空后进 `victory`，不再循环回第 1 关。
+- **打包**：PyInstaller onefile + `console=False`，`excludes` 剔除 tkinter/unittest/pydoc 等；**不可排除 `difflib`**，否则 `pygame.font` 在打包后不可用。`console=False` 下 `sys.stdout/stderr` 为 `None`，所以 `tank.py` 在 import pygame 之前就装了崩溃兜底：替换空流 + `sys.excepthook` 把 traceback 追加到 `%LOCALAPPDATA%\坦克大战\crash.log`。
 
 ## 已修复的设计陷阱（本轮踩到的）
 
@@ -374,6 +409,11 @@ foreach ($i in 1..10) {
 | Boss 血条盖住 Boss | 进场瞬间看不见本体 | 原本画在场地顶部 `(ox+40, oy+10)`，正好压在从 `(6,0)` 进场的 Boss 上 → 移进 HUD 面板 |
 | HUD 内容重叠 | 剩余敌军盖住底部操作提示 | 固定行高累加会超出 → 改为按实际行数推进 + 底部提示从底边往上独立排布 |
 | 渲染层读了不存在的字段 | `AttributeError: 'Tank' object has no attribute 'dash_timer'` | `_draw_boss_form` 直接读 `t.dash_timer` 判断蓄力，而该字段只在 `_spawn_boss()` 里赋值，直接 `Tank(..., "boss")` 就炸 → 把 `dash_timer` / `dash_cd` 移进 `Tank.__init__` |
+| 死亡后武器不掉级 | 二级武器被打死后复活回到 0 级 | `kill_tank` 只写 `_carry_weapon`（跨关用），而 `spawn_player` 读 `_keep_weapon`（本关内复活用）→ 两个都写；吃星时也同步 |
+| 第 10 关后无限循环 | HUD 显示「关卡 11 / 10」，永远打不完 | `load_level(idx)` 用 `idx % len(LEVELS)` 取图但关卡号继续累加 → 最后一关清空后进 `victory`，并给 `load_level` 加夹紧 |
+| 存档被玩家改坏就打不开 | `{"best":"abc"}` → `ValueError`，双击闪退 | `int(x or 0)` 挡不住 str / dict / inf，且这段在 `Game()` 构造里 → 统一走 `safe_int()`，包住三种异常并夹上下界 |
+| 炸弹秒杀 Boss | 抽到炸弹等于跳过整场 Boss 战 | `P_BOMB` 的 `victims` 把 Boss 也算进去了 → Boss 排除在外，只掉 `BOMB_BOSS_DAMAGE` 血 |
+| 渲染偷抽全局随机 | 改画面效果就把敌人 AI 决策全推偏（基线五个场景逻辑轨迹全变） | `_shake_offset` 用模块级 `random` 取噪声，震屏时长变化改变了全局随机流消耗次数 → 改用 `self._rng_render` 专用实例，并补测试钉死「draw 不得消耗全局 random」 |
 
 ## 已知限制
 
@@ -402,8 +442,8 @@ python baseline.py check      # 行为轨迹是否符合预期（改了数值就
 | 步骤 | 作用 |
 |---|---|
 | `validate_levels.py` | 10 张地图尺寸、基地位置、出生点、连通性、水域割裂 |
-| `pytest -q` | 83 条回归测试 |
-| `mutate_test.py` | 15 条变异，确认测试真能抓错 |
+| `pytest -q` | 113 条回归测试 |
+| `mutate_test.py` | 23 条变异，确认测试真能抓错 |
 | 还原检查 | `git status --porcelain` 确认变异测试没留下脏改动 |
 | `baseline.py check` | 行为指纹比对（仅 ubuntu + 3.12，像素哈希对 SDL 版本敏感） |
 | `smoke_all.py` | 十关各跑 600 帧，卡位事件不得失控 |

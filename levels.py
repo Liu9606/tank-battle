@@ -6,7 +6,7 @@
     G  草丛      B  基地              ~  水面      =  冰面
 改地图后必须跑 python validate_levels.py 校验。
 """
-from config import (COLS, ROWS, TILE, ALIGN,
+from config import (TILE, ALIGN,
                     EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE)
 
 

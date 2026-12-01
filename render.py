@@ -5,12 +5,10 @@
 拆出来后调 HUD / 配色不需要在 1700 行里翻找。
 """
 import math
-import random
 
 import pygame
 
 from config import *          # noqa: F401,F403
-from levels import LEVELS, BASE_CELL, cell_xy
 from hud import HudMixin
 
 
@@ -20,17 +18,22 @@ class RenderMixin(HudMixin):
 
         原来是每帧 random.uniform 重掷，等于白噪声抖动 —— 看上去像画面在"卡"，
         而不是"被震到"。改成正弦决定节奏、噪声只添一点毛刺，方向连续可读。
-        幅度由 self.shake（1.0 → 0）控制，衰减在 tank.py 的 _tick_clock 里做。
+
+        **噪声必须用渲染自己的 Random 实例**：这一层跑在 draw() 里，
+        如果借全局 random，震屏持续几帧就会改变全局随机流的抽取次数，
+        连带把敌人 AI 的决策整条推偏（baseline 逻辑哈希会变）。
+        渲染不该有能力影响玩法随机。
         """
         if self.shake <= 0:
             return 0, 0
+        rng = self._rng_render
         amp = self.shake * SHAKE_AMP
         t = getattr(self, "_t_now", 0.0) * SHAKE_OSC_SPEED
         # 两个轴不同频率，避免出现斜向直线的机械感
         sx = math.sin(t) + math.sin(t * 1.7 + 1.3) * 0.5
         sy = math.sin(t * 1.3 + 0.7) + math.sin(t * 0.9) * 0.5
-        sx = sx / 1.5 + random.uniform(-SHAKE_NOISE, SHAKE_NOISE)
-        sy = sy / 1.5 + random.uniform(-SHAKE_NOISE, SHAKE_NOISE)
+        sx = sx / 1.5 + rng.uniform(-SHAKE_NOISE, SHAKE_NOISE)
+        sy = sy / 1.5 + rng.uniform(-SHAKE_NOISE, SHAKE_NOISE)
         return int(sx * amp), int(sy * amp)
 
     def draw(self):
@@ -145,7 +148,6 @@ class RenderMixin(HudMixin):
         pygame.draw.rect(s, col, r, border_radius=3)
         pygame.draw.rect(s, (255, 255, 255), r, 2, border_radius=3)
         cx, cy = r.center
-        g = pygame.Rect(cx - 7, cy - 7, 14, 14)
         if pu.kind == P_SHIELD:
             pygame.draw.circle(s, (30, 60, 90), (cx, cy), 8)
             pygame.draw.circle(s, (255, 255, 255), (cx, cy), 8, 2)

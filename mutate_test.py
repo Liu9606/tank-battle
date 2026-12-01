@@ -90,16 +90,81 @@ MUTATIONS = [
      "level2_weapon_breaks_steel"),
     ("道具炸弹不再清场",
      "combat.py",
-     '            victims = [t for t in self.tanks if t.alive and t.kind != "player"]',
-     "            victims = []",
-     "bomb_powerup_clears"),
+     'victims = [t for t in self.tanks if t.alive and t.kind not in ("player", "boss")]',
+     "victims = []",
+     "bomb_powerup_clears or bomb_still_clears"),
+    # --- 第九轮 A–F：打击反馈与工程兜底 ---
+    ("震屏退回白噪声（每帧独立重掷，没有连续方向）",
+     "render.py",
+     "        t = getattr(self, \"_t_now\", 0.0) * SHAKE_OSC_SPEED",
+     "        t = random.uniform(0, 6.28)",
+     "shake_offset_is_smooth"),
+    ("震屏改成线性衰减（末尾突然停住）",
+     "tank.py",
+     "            self.shake = max(0.0, self.shake - self.shake * SHAKE_DECAY * dt - 0.02 * dt)",
+     "            self.shake = max(0.0, self.shake - dt * 6)",
+     "shake_decays"),
+    ("基地被毁立刻弹结算（爆炸被面板盖住）",
+     "tank.py",
+     "        self._request_game_over(\"基地被摧毁\", OVER_DELAY_BASE)",
+     "        self.game_over(\"基地被摧毁\")",
+     "game_over_is_deferred or base_destroyed_ends_game"),
+    ("结算排队不幂等（每帧重新排队，永远不结算）",
+     "tank.py",
+     "        if self.state == \"gameover\" or self._over_pending is not None:\n            return",
+     "        if self.state == \"gameover\":\n            return",
+     "over_pending_is_idempotent"),
+    ("输入缓冲窗口设成 0（等于没有缓冲）",
+     "config.py",
+     "INPUT_BUFFER = 0.12",
+     "INPUT_BUFFER = 0.0",
+     "input_buffer"),
+    ("combo 音阶只生成 1 级（音高永远不变）",
+     "resources.py",
+     "                                 for i in range(13)]",
+     "                                 for i in range(1)]",
+     "combo_ladder"),
+    ("mixer 通道数退回默认 8（高潮期音效被丢弃）",
+     "resources.py",
+     "    CHANNELS = 16",
+     "    CHANNELS = 8",
+     "mixer_has_enough_channels"),
+    # 第九轮那条漂移事故：旧 draw() 借全局 random，画面效果能改玩法结果。
+    # 变异把震屏噪声打回全局 random，test_draw_does_not_consume_global_random
+    # 必须立刻红。这是本仓库最该守住的一条边界。
+    ("震屏噪声退回全局 random（渲染开始扰动玩法随机流）",
+     "render.py",
+     "        rng = self._rng_render",
+     "        import random as _gr; rng = _gr",
+     "draw_does_not"),
 ]
 
 
+def purge_pycache():
+    """清掉 __pycache__。
+
+    变异是把源码改成另一个**等长**的字符串（例如 CHANNELS = 16 -> CHANNELS = 8），
+    而 CPython 判断 .pyc 是否过期只看「源文件 mtime（整秒）+ 字节数」。
+    如果上一轮 pytest 刚写过 pyc，变异又发生在同一秒内、长度又没变，
+    解释器就认为缓存有效、直接加载旧字节码 —— 变异等于没生效，测试自然抓不到。
+    这个坑真实踩过一次：run_tests.bat 里 mixer 那条变异报「漏掉」，
+    单独跑 mutate_test.py 却能抓到，差别就是前面那一步 pytest 留下的缓存。
+    """
+    for base, dirs, _files in os.walk(ROOT):
+        if "__pycache__" in dirs:
+            shutil.rmtree(os.path.join(base, "__pycache__"), ignore_errors=True)
+            dirs.remove("__pycache__")
+
+
 def run_pytest(expr):
+    purge_pycache()
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.setdefault("SDL_VIDEODRIVER", "dummy")
+    env.setdefault("SDL_AUDIODRIVER", "dummy")
     cmd = [sys.executable, "-m", "pytest", "tests", "-q", "-k", expr]
     p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace", env=env)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

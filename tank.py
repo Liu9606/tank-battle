@@ -21,15 +21,11 @@
 操作:  ↑↓←→ / WASD  移动      空格 / J  开火
        P 暂停   R 重开   Enter 开始/继续   Esc 退出
 """
-import json
-import math
 import os
 import random
 import sys
 import time
 import traceback
-from collections import deque
-
 
 # ----------------------------------------------------------------------------
 # 崩溃兜底（必须在 import pygame 之前）
@@ -46,7 +42,6 @@ def _crash_log_path():
         return os.path.join(d, "crash.log")
     except Exception:
         return None
-
 
 def _install_crash_guard():
     """把崩溃信息落到磁盘；返回写成功的路径或 None。"""
@@ -77,16 +72,14 @@ def _install_crash_guard():
     sys.excepthook = hook
     return _crash_log_path()
 
-
 CRASH_LOG = _install_crash_guard()
 
 import pygame  # noqa: E402
 
 from config import *          # noqa: F401,F403  常量
-from levels import LEVELS, CH2TILE, ENEMY_SPAWNS, PLAYER_SPAWN, BASE_CELL, cell_xy
-from resources import (_font_path, _FONT_FILE, load_font, Sfx, resource_path,
-                       save_dir, load_save, write_save, make_window_icon)
-from entities import _rect_ahead, Tank, Bullet, Powerup
+from levels import LEVELS, CH2TILE, BASE_CELL
+from resources import (load_font, Sfx, resource_path,
+                       load_save, write_save, make_window_icon, safe_int)
 from render import RenderMixin
 from ai import AIMixin
 from autopilot import AutopilotMixin
@@ -94,12 +87,27 @@ from physics import PhysicsMixin
 from spawner import SpawnMixin
 from combat import CombatMixin
 
+# 再导出给 tests/ 与 probe_*.py：它们习惯用 G.Tank / G.Bullet / G.Powerup /
+# G.cell_xy 直接造实体。用「模块 + 赋值」而不是 from-import，是因为 pyflakes
+# 不认 noqa，from-import 会一直报 imported but unused。模块级赋值的名字不会被
+# 报未使用，公开接口照样在。
+import entities as _entities
+import levels as _levels
+import resources as _resources
+
+Tank = _entities.Tank
+Bullet = _entities.Bullet
+Powerup = _entities.Powerup
+cell_xy = _levels.cell_xy
+ENEMY_SPAWNS = _levels.ENEMY_SPAWNS
+PLAYER_SPAWN = _levels.PLAYER_SPAWN
+save_dir = _resources.save_dir
+
 try:
     if sys.stdout is not None:
         sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
-
 
 # ----------------------------------------------------------------------------
 # 主游戏：状态机 / 事件 / 主循环
@@ -130,10 +138,10 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.msg_timer = 0.0
         self.god = bool(os.environ.get("TANK_GOD"))
         self.save = load_save()
-        self.best = int(self.save.get("best", 0) or 0)
-        self.best_level = int(self.save.get("best_level", 0) or 0)
-        self.total_kills = int(self.save.get("total_kills", 0) or 0)
-        self.runs = int(self.save.get("runs", 0) or 0)
+        self.best = safe_int(self.save.get("best"))
+        self.best_level = safe_int(self.save.get("best_level"), hi=len(LEVELS))
+        self.total_kills = safe_int(self.save.get("total_kills"))
+        self.runs = safe_int(self.save.get("runs"))
         # 自检遥测
         self.pw_picked = 0
         self.pw_dropped = 0
@@ -147,6 +155,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.boss_killed = 0
         self.sniper_shots = 0
         self.bomber_expl = 0
+        # 渲染专用随机源：draw() 里的噪声不能借全局 random，
+        # 否则画面效果会改变全局随机流的抽取次数，连带推偏敌人 AI 决策。
+        self._rng_render = random.Random(20260228)
         self.reset_game()
 
     # -- 资源 ---------------------------------------------------------------
@@ -163,6 +174,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.load_level(0)
 
     def load_level(self, idx):
+        # 关卡序号夹在有效范围内：正常流程打完第 10 关会进 victory，
+        # 不再回卷到第 1 张图继续累加关卡号（那会让 HUD 显示 11/10）。
+        idx = max(0, min(len(LEVELS) - 1, idx))
         self.level = idx
         data = LEVELS[idx % len(LEVELS)]
         self.grid = [[CH2TILE.get(ch, EMPTY) for ch in row.ljust(COLS, ".")] for row in data[:ROWS]]
@@ -201,22 +215,6 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self._keep_weapon = getattr(self, "_carry_weapon", 0)
         self.spawn_player()
 
-
-    # -- 碰撞 ---------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-    # -- 开火 ---------------------------------------------------------------
-
-    # -- 特效 ---------------------------------------------------------------
-
-
     # -- 事件 ---------------------------------------------------------------
     def handle_events(self):
         for e in pygame.event.get():
@@ -226,7 +224,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 k = e.key
                 if k == pygame.K_ESCAPE:
                     self.running = False
-                elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and self.state in ("menu", "gameover"):
+                elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and self.state in ("menu", "gameover", "victory"):
                     self.reset_game()
                     self.state = "playing"
                 elif k == pygame.K_r and self.state != "menu":
@@ -269,13 +267,26 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             self.shake = max(0.0, self.shake - self.shake * SHAKE_DECAY * dt - 0.02 * dt)
 
     def _tick_levelclear(self, dt, k):
-        """过关界面：只跑粒子与倒计时，到点进下一关。"""
+        """过关界面：只跑粒子与倒计时，到点进下一关。
+
+        第 10 关（最后一关）打完后不再循环回第 1 张图，而是进入通关结算：
+        旧逻辑用 `idx % len(LEVELS)` 取图，关卡号却继续累加，
+        HUD 会出现「关卡 11 / 10」这种自相矛盾的显示，也没有通关结局。
+        """
         self._update_particles(dt, k)
         self._clear_timer -= dt
         if self._clear_timer <= 0:
             self.msg_timer = 0
-            self.load_level(self.level + 1)
-            self.state = "playing"
+            if self.level + 1 >= len(LEVELS):
+                self.state = "victory"
+                self.best = max(self.best, self.score)
+                self.best_level = max(self.best_level, len(LEVELS))
+                self.runs += 1
+                self.save_progress()
+                self.sfx.play("clear")
+            else:
+                self.load_level(self.level + 1)
+                self.state = "playing"
 
     def _tick_player(self, dt, k):
         """读键盘驱动玩家坦克。TANK_AUTO 时不走这里，由 _smoke_input 直接写方向。
@@ -452,28 +463,6 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         else:
             self.level_done_timer = 0.0
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def base_destroyed(self):
         if not self.base_alive:
             return
@@ -525,17 +514,6 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             "runs": self.runs,
         })
 
-
-
-    # -- 绘制 ---------------------------------------------------------------
-
-
-
-
-
-
-
-
     # -- 主循环 -------------------------------------------------------------
     def run(self, smoke_frames=0):
         frame = 0
@@ -585,10 +563,6 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 out.add(int(p))
         return out
 
-
-
-
-
 # ----------------------------------------------------------------------------
 def main():
     if os.environ.get("SDL_VIDEODRIVER") != "dummy":
@@ -619,7 +593,6 @@ def main():
         game.load_level(max(0, min(len(LEVELS) - 1, lv - 1)))
         game.state = "playing"
     game.run(smoke_frames=smoke)
-
 
 if __name__ == "__main__":
     main()

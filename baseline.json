@@ -1,7 +1,7 @@
 {
   "seed101_L0": {
     "hash": "30a9cd984eeb9e78c8485501855ebe23f643f554f44c4ad48626a79f797bacaa",
-    "pixels": "0374a519ba92715cca0d829cf63e0a34257af7de4a592fd09aa0a118ae8e7a18",
+    "pixels": "f3863728678f1c0aabc913f8de34481cbf28cc3a240859a899b680690130cf49",
     "summary": {
       "score": 680,
       "level_end": 0,
@@ -19,15 +19,15 @@
     }
   },
   "seed202_L2": {
-    "hash": "b0402f3fe531e91bfc6f3b08085e7ac53b1067d56653c169425b162bc74f33a1",
-    "pixels": "804e6b2027ec59559695f99bd8b38c3b8096a9ba9cfc0db12f4c306d2409c9e0",
+    "hash": "ea99716faa35db4fc1f9874051eccb1744f1944332d12940f2bf3d9ea8605feb",
+    "pixels": "d71e84bfed571a9232756fd8ab2337505ce285d431223609321c368b06ff74c4",
     "summary": {
-      "score": 1540,
+      "score": 1900,
       "level_end": 2,
       "tanks": 1,
-      "dropped": 2,
-      "picked": 2,
-      "bfs": 83,
+      "dropped": 1,
+      "picked": 1,
+      "bfs": 90,
       "stuck": 0,
       "unstick": 0,
       "spawn_forced": 0,
@@ -39,7 +39,7 @@
   },
   "seed303_L4": {
     "hash": "9d9173d7118921789b974d4067b4550b46e0947734a90e42838fd3a3f92ef53e",
-    "pixels": "c00f1f7cc40d6f6319429d5a70ef36ce780730392dce83ea4dee75d9dbac1a70",
+    "pixels": "f242fa70040387eeb55c6ca823a94c7e736c489ac89e3ec99c4d938fc1547e3b",
     "summary": {
       "score": 2960,
       "level_end": 4,
@@ -58,7 +58,7 @@
   },
   "seed404_L8": {
     "hash": "6790c4cf72443d1c4f4de382134f0ebb8507d70517a8117838dc21575181fb8a",
-    "pixels": "65e75262fb186a6e9d283ed1e7c32e4a964d9edd66d3a0e1db9b16b2610a5380",
+    "pixels": "b440afec3d5936e1b9a0d8035ee773aeac1780b303d14731ef8fa39f553120f7",
     "summary": {
       "score": 4430,
       "level_end": 8,
@@ -76,20 +76,20 @@
     }
   },
   "seed505_L9": {
-    "hash": "77d70a8ef322cd840ed9af69d2f910b322543cf94a176f3f737961cdf6af3ba6",
-    "pixels": "f5df338b955222761cd36bfac65c8b7698755f3b11e6f886d9192d99d1c6f1df",
+    "hash": "0851b2358f6c299b753906af8c2751e7bb03e6973b6ac920debcec0f7d27c56e",
+    "pixels": "1916f179babc348232313b73c5164fe67798b5c89a50fa102ece24d39b32f91b",
     "summary": {
-      "score": 3560,
+      "score": 840,
       "level_end": 9,
       "tanks": 5,
-      "dropped": 2,
-      "picked": 1,
-      "bfs": 69,
+      "dropped": 1,
+      "picked": 0,
+      "bfs": 72,
       "stuck": 0,
       "unstick": 0,
       "spawn_forced": 0,
-      "combo_max": 3,
-      "boss": 1,
+      "combo_max": 2,
+      "boss": 0,
       "sniper": 0,
       "bomber": 0
     }

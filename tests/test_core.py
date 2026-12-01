@@ -737,8 +737,16 @@ def test_base_destroyed_ends_game(game):
     game.grid = _with_base(_blank_grid())
     game.base_alive = True
     game.base_destroyed()
-    assert game.state == "gameover"
+    # 基地一毁就开始震动/爆炸，但结算要等爆炸播完才弹（否则最响的那一下被面板盖住）
     assert not game.base_alive
+    assert game.state == "playing", "基地被毁应当立即进入结算排队，而不是当场弹面板"
+    assert game._over_pending is not None
+    frames = 0
+    while game.state != "gameover" and frames < 120:
+        game.update(1 / 60)
+        frames += 1
+    assert game.state == "gameover", "等到 OVER_DELAY_BASE 之后必须真的结算"
+    assert frames >= 20, "结算来得太早，爆炸没机会播完（frames=%d）" % frames
 
 
 # ---------------------------------------------------------------------------
@@ -922,3 +930,375 @@ def test_grass_hidden_player_does_not_disable_base_attack(game):
     bcx = G.BASE_CELL[0] * C.TILE + C.TILE / 2
     bcy = G.BASE_CELL[1] * C.TILE + C.TILE / 2
     assert (tx, ty) == (bcx, bcy), "玩家藏起来后敌人应该转去推基地"
+
+
+# ---------------------------------------------------------------------------
+# 17. 打击反馈与工程兜底（第九轮 A–F）
+# ---------------------------------------------------------------------------
+def test_crash_log_path_is_writable():
+    """windowed 打包后没有控制台，崩溃必须能落到磁盘上，否则双击闪退无从查证。"""
+    assert G.CRASH_LOG, "crash.log 路径没拿到"
+    d = os.path.dirname(G.CRASH_LOG)
+    assert os.path.isdir(d)
+    # 真的能写进去（用临时文件验证目录权限，不污染真实日志）
+    probe = os.path.join(d, "_write_probe.tmp")
+    with open(probe, "w", encoding="utf-8") as fp:
+        fp.write("ok")
+    os.remove(probe)
+
+
+def test_no_stream_environment_does_not_crash(monkeypatch):
+    """stdout / stderr 为 None 时（windowed 的真实状态）不能因为 print 挂掉。"""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    G._install_crash_guard()
+    assert sys.stdout is not None, "应当补上一个可写的假流"
+    assert sys.stderr is not None
+    print("能打印就说明兜底生效")
+
+
+def test_mixer_has_enough_channels():
+    """mixer 默认 8 通道，中后期同屏爆炸会被静默丢弃。"""
+    if not Game_sfx_ready():
+        pytest.skip("mixer 未初始化")
+    n = pygame.mixer.get_num_channels()
+    assert n >= 16, "通道数只有 %d，高潮期音效会被丢掉" % n
+
+
+def Game_sfx_ready():
+    try:
+        s = G.Sfx()
+        return bool(s.ok)
+    except Exception:
+        return False
+
+
+def test_combo_ladder_is_precomputed_and_monotonic():
+    """连杀音高必须预先生成好，不能在运行时改频率（那会有爆音、也无法预听）。"""
+    s = G.Sfx()
+    if not s.ok:
+        pytest.skip("无 numpy / mixer，音效降级")
+    ladder = s.lib.get("combo")
+    assert ladder is not None, "缺少 combo 音阶"
+    assert len(ladder) == 13, "应当是 0..12 半音共 13 级"
+    assert len({id(x) for x in ladder}) == 13, "各级必须是不同的 Sound 对象"
+
+
+def test_shake_offset_follows_sine_and_decays(game):
+    """震屏要连续可读：同一时刻重复取值为同一量级，且强度衰减后幅度变小。"""
+    game.shake = 1.0
+    game._t_now = 0.0
+    random.seed(7)
+    peak = max(max(abs(x), abs(y)) for x, y in
+               (game._shake_offset() for _ in range(60)))
+    assert peak <= C.SHAKE_AMP * 1.6, "震幅超出上限，说明没做归一"
+    game.shake = 0.25
+    random.seed(7)
+    low = max(max(abs(x), abs(y)) for x, y in
+              (game._shake_offset() for _ in range(60)))
+    assert low < peak, "强度降下来后幅度必须跟着降"
+    game.shake = 0.0
+    assert game._shake_offset() == (0, 0), "没有震屏时必须严格返回 0"
+
+
+def test_shake_offset_is_smooth_not_white_noise(game):
+    """震屏的骨架必须是时间的连续函数，不是每帧独立重掷的随机数。
+
+    把噪声项关掉之后，同一个 _t_now 反复求值必须得到完全相同的偏移；
+    而如果实现退回 random.uniform 取相位，每次都会不一样。
+    这正是「画面像在卡」和「画面被震到」的区别。
+    """
+    import render
+    old_noise = render.SHAKE_NOISE
+    render.SHAKE_NOISE = 0.0
+    try:
+        game.shake = 1.0
+        game._t_now = 0.37
+        vals = {game._shake_offset() for _ in range(40)}
+        assert len(vals) == 1, (
+            "同一时刻的震屏偏移不唯一（%d 种取值），说明相位是随机重掷的，"
+            "不是连续振荡" % len(vals))
+        # 相位连续推进时，相邻帧的偏移必须平滑靠近，不会整帧乱跳
+        game._t_now = 0.37
+        prev = game._shake_offset()
+        max_jump = 0
+        for _ in range(60):
+            game._t_now += 1 / 60
+            cur = game._shake_offset()
+            max_jump = max(max_jump, max(abs(cur[0] - prev[0]),
+                                         abs(cur[1] - prev[1])))
+            prev = cur
+        assert max_jump <= C.SHAKE_AMP * 0.6, (
+            "相邻帧偏移跳变 %d px，超过振幅的 60%%，说明不是平滑振荡" % max_jump)
+    finally:
+        render.SHAKE_NOISE = old_noise
+
+
+def test_shake_decays_exponentially_not_instantly(game):
+    """指数衰减：前半程掉得快，末尾拖得慢，不会突然停住。"""
+    game.shake = 1.0
+    vals = []
+    for _ in range(60):
+        game._tick_clock(1 / 60)
+        vals.append(game.shake)
+    assert vals[0] < 1.0, "第一帧就该开始衰减"
+    assert vals[-1] > 0.0, "1 秒内不该直接归零（那是线性）"
+    first_drop = vals[0] - vals[5]
+    late_drop = vals[54] - vals[59]
+    assert first_drop > late_drop, "指数衰减应当先快后慢"
+
+
+def test_input_buffer_remembers_direction_after_release(game):
+    """格点前按一下方向键，松手后缓冲里还留着，不会「按了没反应」。"""
+    p = game.player
+    game._buf_dir = "left"
+    game._buf_dir_t = C.INPUT_BUFFER
+    for _ in range(3):
+        game._tick_player(1 / 60, 1.0)
+        if game._buf_dir_t <= 0:
+            break
+    assert game._buf_dir_t < C.INPUT_BUFFER, "缓冲计时没有推进"
+
+
+def test_input_buffer_expires(game):
+    """缓冲不能永久保留，否则松手后坦克会一直走。"""
+    game._buf_dir = "up"
+    game._buf_dir_t = C.INPUT_BUFFER
+    for _ in range(int(C.INPUT_BUFFER * 60) + 5):
+        game._tick_player(1 / 60, 1.0)
+    assert game._buf_dir_t <= 0
+    assert game._buf_dir is None, "过期后必须清掉，否则坦克会自己走"
+
+
+def test_game_over_is_deferred_until_blast_finishes(game):
+    """结算排队：延迟期间仍在 playing，粒子照跑；到点才切状态。"""
+    game.state = "playing"
+    game.grid = _with_base(_blank_grid())
+    game.base_alive = True
+    game.base_destroyed()
+    assert game._over_pending is not None
+    game.update(1 / 60)
+    assert game.state == "playing", "第一帧不该结算"
+    for _ in range(90):
+        game.update(1 / 60)
+        if game.state == "gameover":
+            break
+    assert game.state == "gameover"
+
+
+def test_over_pending_is_idempotent(game):
+    """重复请求只认第一次，否则玩家已死那条分支会每帧重新排队。"""
+    game._over_pending = None
+    game.state = "playing"
+    game._request_game_over("A", 0.5)
+    game._request_game_over("B", 0.9)
+    assert game._over_pending[0] == "A"
+    assert game._over_pending[1] == 0.5
+
+
+# --------------------------------------------------------------------------
+# 18. 渲染不得扰动玩法随机流
+#
+# 事故背景：第九轮把震屏从「每帧 random.uniform 白噪声」改成「正弦+噪声」后，
+# baseline 五个场景的逻辑哈希全变了 —— 玩法数值一个字没改。
+# 根因是旧 draw() 借全局 random 抽数，震屏持续帧数一变，
+# 全局随机流就整体错位，敌人 AI 的决策跟着全变。
+# 一个画面效果能改战斗结果，这是必须钉死的边界。
+# --------------------------------------------------------------------------
+def test_draw_does_not_consume_global_random(game):
+    """draw() 跑一帧，全局 random 的状态必须原封不动。"""
+    import random as _r
+    game.shake = 1.0          # 让震屏分支真的走进去
+    _r.seed(4242)
+    before = _r.getstate()
+    game.draw()
+    after = _r.getstate()
+    assert before == after, (
+        "draw() 消耗了全局 random：渲染会影响敌人 AI 的决策，"
+        "必须改用 self._rng_render 这类渲染专属随机源"
+    )
+
+
+def test_draw_is_side_effect_free_for_gameplay_state(game):
+    """draw() 不能改任何玩法状态：分数/生命/坦克/子弹/网格都要原样。"""
+    game.shake = 1.0
+    snap = (
+        game.score, game.lives, game.level, game.combo,
+        len(game.tanks), len(game.bullets), len(game.powerups),
+        [row[:] for row in game.grid],
+        [(t.kind, round(t.x, 3), round(t.y, 3)) for t in game.tanks],
+    )
+    game.draw()
+    now = (
+        game.score, game.lives, game.level, game.combo,
+        len(game.tanks), len(game.bullets), len(game.powerups),
+        [row[:] for row in game.grid],
+        [(t.kind, round(t.x, 3), round(t.y, 3)) for t in game.tanks],
+    )
+    assert snap == now
+
+
+# ---------------------------------------------------------------------------
+# 19. 体检轮：武器掉级 / 存档脏数据 / 通关结局 / 炸弹对 Boss
+#
+# 这一组全部对应 m03851 体检里实测复现过的缺陷，不是覆盖率凑数。
+# ---------------------------------------------------------------------------
+def test_weapon_downgrade_survives_respawn(game):
+    """死亡掉一级必须对「本关内复活」生效。
+
+    历史缺陷：combat.kill_tank 只写 _carry_weapon（跨关携带），
+    而 spawner.spawn_player 读的是 _keep_weapon（本关继承），
+    两者不同步 → 满级 2 死一次直接变 0，而不是 1。
+    """
+    game.god = False
+    p = game.player
+    p.weapon = 2
+    p.cool_max = C.PLAYER_COOL_FAST
+    p.shield = 0.0
+    game.kill_tank(p)
+    assert game._carry_weapon == 1, "跨关携带值应为 1"
+    assert game._keep_weapon == 1, "本关继承值也必须是 1，否则复活时掉级失效"
+
+    game.spawn_player()
+    assert game.player.weapon == 1, "复活后武器应为 1（2 掉一级），实测曾归零"
+
+
+def test_weapon_downgrade_chain_never_goes_negative(game):
+    """连死三次不能把武器降到负数，也不能被 min() 之外的路径拉回。"""
+    game.god = False
+    for _ in range(3):
+        p = game.player
+        p.shield = 0.0
+        game.kill_tank(p)
+        game.spawn_player()
+        assert 0 <= game.player.weapon <= G.MAX_WEAPON
+
+
+def test_star_powerup_keeps_both_weapon_vars_in_sync(game):
+    """吃星后两个武器变量必须同时更新，否则「吃星→死亡」会丢掉这次升级。"""
+    for _ in range(G.MAX_WEAPON):
+        game.apply_powerup(G.P_STAR)
+    p = game.player
+    assert p.weapon == G.MAX_WEAPON
+    assert game._carry_weapon == p.weapon
+    assert game._keep_weapon == p.weapon
+
+
+@pytest.mark.parametrize("blob", [
+    '{"best": "abc", "best_level": 1, "total_kills": 1, "runs": 1}',
+    '{"best": Infinity, "best_level": 1, "total_kills": 1, "runs": 1}',
+    '{"best": {"a": 1}, "best_level": 1, "total_kills": 1, "runs": 1}',
+    '{"best": -5, "best_level": -2, "total_kills": -9, "runs": -1}',
+    '{"best": null, "best_level": null, "total_kills": null, "runs": null}',
+    '{"best": 1e309, "best_level": 1e9, "total_kills": 1e309, "runs": 1e309}',
+    '{ this is not json',
+    '[]',
+])
+def test_corrupt_save_never_breaks_startup(blob, tmp_path, monkeypatch):
+    """存档是玩家能手改的文本文件，任何脏数据都不能让 Game() 构造失败。
+
+    历史缺陷：int(save.get("best", 0) or 0) 挡不住 str / dict / inf，
+    实测 {"best": "abc"} 直接 ValueError，等于双击闪退。
+    """
+    import resources as R
+
+    monkeypatch.setattr(R, "save_dir", lambda: str(tmp_path))
+    (tmp_path / "save.json").write_text(blob, encoding="utf-8")
+    monkeypatch.setattr(G, "load_save", R.load_save)
+    monkeypatch.setattr(G, "save_dir", lambda: str(tmp_path))
+
+    random.seed(7)
+    g = G.Game()
+    assert isinstance(g.best, int) and g.best >= 0
+    assert isinstance(g.best_level, int) and 0 <= g.best_level <= len(G.LEVELS)
+    assert isinstance(g.total_kills, int) and g.total_kills >= 0
+    assert isinstance(g.runs, int) and g.runs >= 0
+
+
+def test_safe_int_handles_every_dirty_type():
+    """safe_int 是存档唯一入口，单独把边界钉死。"""
+    import resources as R
+
+    assert R.safe_int(None) == 0
+    assert R.safe_int("") == 0
+    assert R.safe_int("12") == 12
+    assert R.safe_int("3.7") == 3
+    assert R.safe_int(3.7) == 3
+    assert R.safe_int(-9) == 0
+    assert R.safe_int(float("inf")) == 0
+    assert R.safe_int(float("nan")) == 0
+    assert R.safe_int({"a": 1}) == 0
+    assert R.safe_int([1, 2]) == 0
+    assert R.safe_int(True) == 0
+    assert R.safe_int(10 ** 30, hi=999) == 999
+
+
+def test_last_level_enters_victory_instead_of_looping(game):
+    """打完第 10 关必须进通关结算，不能回卷到第 1 张图并让关卡号继续涨。
+
+    历史缺陷：load_level 用 idx % len(LEVELS) 取图、关卡号却照加，
+    HUD 显示「关卡 11 / 10」，而且永远没有通关画面。
+    """
+    game.load_level(len(G.LEVELS) - 1)
+    game.state = "levelclear"
+    game._clear_timer = 0.0
+    game.tanks = [game.player]
+    game.bullets = []
+    for _ in range(10):
+        game.update(1 / 60)
+        if game.state == "victory":
+            break
+    assert game.state == "victory", "第十关通过后应进入 victory，实际 %s" % game.state
+    assert game.level == len(G.LEVELS) - 1, "通关后关卡号不该回卷或继续累加"
+
+
+def test_victory_panel_is_drawn_and_restartable(game):
+    """通关界面要能画出来，且 Enter 能重开（否则玩家卡在结算画面）。"""
+    game.state = "victory"
+    game.score = 12345
+    game.draw()          # 不抛异常即证明分支存在
+    assert game.state == "victory"
+
+    game.reset_game()
+    game.state = "playing"
+    assert game.level == 0 and game.score == 0 and game.lives == 3
+
+
+def test_level_number_never_exceeds_total_in_hud(game):
+    """HUD 的「关卡 N / 10」不能出现 N > 10。"""
+    game.load_level(10 ** 6)      # 以前会得到 level=1000000
+    assert game.level == len(G.LEVELS) - 1, "load_level 必须把序号夹回有效范围"
+    game.draw()
+
+
+def test_bomb_does_not_instantly_kill_boss(game):
+    """炸弹道具只该削 Boss 血，不该秒杀（否则抽到炸弹 = 跳过整场 Boss 战）。"""
+    game.load_level(4)                  # 第 5 关，有 Boss
+    game.state = "playing"
+    game._spawn_boss()
+    boss = game.boss
+    assert boss is not None and boss.alive
+    boss.shield = 0.0
+    hp0 = boss.hp
+
+    game.apply_powerup(G.P_BOMB)
+    assert boss.hp == hp0 - C.BOMB_BOSS_DAMAGE, (
+        "炸弹对 Boss 应为固定 %d 伤害，实测 hp %d→%d"
+        % (C.BOMB_BOSS_DAMAGE, hp0, boss.hp))
+    assert boss.alive, "满血 Boss 被一发炸弹秒了"
+
+
+def test_bomb_still_clears_normal_enemies(game):
+    """削 Boss 的同时不能把「炸弹清场」这个核心功能弄丢。"""
+    game.load_level(0)
+    game.state = "playing"
+    for i, (col, row) in enumerate([(0, 0), (6, 0), (12, 0)]):
+        x, y = G.cell_xy(col, row)
+        e = G.Tank(x, y, "normal", "down")
+        game.tanks.append(e)
+    before = sum(1 for t in game.tanks if t.alive and t.kind != "player")
+    assert before >= 3
+
+    game.apply_powerup(G.P_BOMB)
+    after = sum(1 for t in game.tanks if t.alive and t.kind not in ("player", "boss"))
+    assert after == 0, "炸弹之后场上不该还有杂兵"

@@ -6,7 +6,7 @@
 """
 import pygame
 
-from config import (ALIGN, TILE, TANK_SIZE, DIRV, MAX_WEAPON,
+from config import (TANK_SIZE, DIRV,
                     TANK_HP, TANK_SPEED, TANK_COOL, BULLET_SPEED,
                     POWER_LIFE_TIME)
 

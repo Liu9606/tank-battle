@@ -9,8 +9,6 @@ import sys
 
 import pygame
 
-from config import ALIGN, TILE
-
 
 def _font_path():
     for p in (r"C:\Windows\Fonts\simhei.ttf",
@@ -103,7 +101,6 @@ class Sfx:
     def _sweep(self, f0, f1, dur, vol):
         np = self.np
         n = max(1, int(self.sr * dur))
-        t = np.arange(n) / self.sr
         f = np.linspace(f0, f1, n)
         phase = 2 * np.pi * np.cumsum(f) / self.sr
         w = np.sign(np.sin(phase))
@@ -176,6 +173,27 @@ def save_dir():
         except Exception:
             continue
     return None
+
+
+def safe_int(value, default=0, lo=0, hi=10 ** 9):
+    """把存档里的任意脏数据转成安全的非负整数。
+
+    存档是用户能直接看到的文本文件，手改、断电写坏、旧版本遗留都可能塞进
+    str / None / dict / inf / 负数。`int(x or 0)` 只能挡住 None 和 0，
+    其余会直接抛 ValueError / OverflowError / TypeError —— 而这段代码在
+    Game() 构造里，等于整个游戏打不开（实测 {"best": "abc"} 就是必崩）。
+    """
+    try:
+        if isinstance(value, bool):
+            return 0
+        n = int(float(value))       # 先 float 才能吃 "3.0" 和 numpy 标量
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if n < lo:
+        return lo
+    if n > hi:
+        return hi
+    return n
 
 
 def load_save():

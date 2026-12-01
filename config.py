@@ -156,6 +156,7 @@ BOSS_CHARGE_SPEED_MULT = 3.2      # 冲撞时的速度倍率
 BOSS_CHARGE_COOLDOWN = 2.2        # 两次冲撞之间的间隔
 BOSS_RAM_DAMAGE_RADIUS = 30       # 冲撞撞到玩家的判定半径
 BOSS_COOL_BASE = 0.95             # Boss 基础射击冷却（阶段越高除以阶段数）
+BOMB_BOSS_DAMAGE = 8              # 炸弹道具对 Boss 的固定伤害（不秒杀，否则抽到炸弹就跳过 Boss 战）
 
 # --- 地形 ---
 ICE_SPEED_MULT = 1.35             # 冰面上的速度倍率（打滑感的来源）

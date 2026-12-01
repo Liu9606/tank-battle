@@ -82,7 +82,6 @@ def run_level(idx, frames):
     spawn_fail = 0
 
     for frame in range(frames):
-        before = len(game.tanks)
         game._smoke_input()
         game.update(1.0 / G.FPS)
         if game.state != "playing":

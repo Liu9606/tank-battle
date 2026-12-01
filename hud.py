@@ -42,7 +42,9 @@ class HudMixin:
         y += 24
 
         line("关卡", self.f_xs, C_DIM, 14)
-        line("%d / %d" % (self.level + 1, len(LEVELS)), self.f_md, C_TEXT, 24)
+        # 关卡号可能超过地图数（TANK_LEVEL 调试开关、或通关前的最后一帧），
+        # 这里夹一下，避免出现「关卡 11 / 10」这种自相矛盾的显示。
+        line("%d / %d" % (min(self.level + 1, len(LEVELS)), len(LEVELS)), self.f_md, C_TEXT, 24)
 
         line("生命", self.f_xs, C_DIM, 15)
         # 小坦克图标
@@ -153,10 +155,19 @@ class HudMixin:
             center("按 P 继续", self.f_sm, C_DIM, PAD + 210)
         elif self.state == "levelclear":
             center("第 %d 关 通过" % (self.level + 1), self.f_hi, C_ACCENT, PAD + 150)
-            center("准备下一关…", self.f_md, C_TEXT, PAD + 200)
+            if self.level + 1 >= len(LEVELS):
+                center("最后一关已清空…", self.f_md, C_TEXT, PAD + 200)
+            else:
+                center("准备下一关…", self.f_md, C_TEXT, PAD + 200)
         elif self.state == "gameover":
             center("游 戏 结 束", self.f_hi, (240, 96, 72), PAD + 120)
             if self.msg:
                 center(self.msg, self.f_sm, C_DIM, PAD + 166)
             center("得分  %d" % self.score, self.f_md, C_TEXT, PAD + 206)
             center("按 Enter 重新开始", self.f_sm, C_ACCENT, PAD + 258)
+        elif self.state == "victory":
+            center("全 部 通 关", self.f_hi, (255, 224, 120), PAD + 110)
+            center("十关全清 · 基地安然无恙", self.f_sm, C_DIM, PAD + 160)
+            center("最终得分  %d" % self.score, self.f_md, C_TEXT, PAD + 200)
+            center("最高纪录  %d" % self.best, self.f_xs, C_DIM, PAD + 232)
+            center("按 Enter 再来一轮", self.f_sm, C_ACCENT, PAD + 268)

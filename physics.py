@@ -12,7 +12,7 @@ import pygame
 
 from config import *          # noqa: F401,F403
 from levels import cell_xy
-from entities import _rect_ahead, Tank, Bullet
+from entities import _rect_ahead, Bullet
 
 
 class PhysicsMixin:

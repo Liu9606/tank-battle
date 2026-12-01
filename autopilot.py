@@ -3,8 +3,6 @@
 
 不属于玩家玩法的一部分，单独成文件。
 """
-import random
-
 from config import *          # noqa: F401,F403
 from levels import BASE_CELL
 

@@ -10,8 +10,8 @@ from collections import deque
 import pygame
 
 from config import *          # noqa: F401,F403
-from levels import BASE_CELL, cell_xy
-from entities import Tank, Bullet, Powerup
+from levels import cell_xy
+from entities import Powerup
 
 
 class CombatMixin:
@@ -119,8 +119,12 @@ class CombatMixin:
         if t.kind == "player":
             self.lives -= 1
             self.respawn_timer = 1.4
-            # 死亡掉一级武器，避免无脑堆叠
-            self._carry_weapon = max(0, t.weapon - 1)
+            # 死亡掉一级武器，避免无脑堆叠。
+            # _carry_weapon 管「跨关携带」，_keep_weapon 管「本关内复活继承」，
+            # 两个都要写：只写 _carry 的话同一关内复活会拿到进关时的等级（掉级失效）。
+            lv = max(0, t.weapon - 1)
+            self._carry_weapon = lv
+            self._keep_weapon = lv
             self.sfx.play("die")
         else:
             gain = {"normal": 100, "fast": 200, "heavy": 300,
@@ -226,12 +230,22 @@ class CombatMixin:
         elif kind == P_STAR:
             p.weapon = min(MAX_WEAPON, p.weapon + 1)
             p.cool_max = PLAYER_COOL if p.weapon < 1 else PLAYER_COOL_FAST
+            # 两个武器变量同步：_carry 跨关、_keep 本关内复活
             self._carry_weapon = p.weapon
+            self._keep_weapon = p.weapon
         elif kind == P_BOMB:
-            # 全屏清场：场上所有敌人直接爆炸
-            victims = [t for t in self.tanks if t.alive and t.kind != "player"]
+            # 全屏清场：场上杂兵直接爆炸，但 Boss 只能掉血不能秒杀，
+            # 否则抽到炸弹就等于跳过整场 Boss 战（实测原逻辑 boss 24 血一击归零）。
+            victims = [t for t in self.tanks if t.alive and t.kind not in ("player", "boss")]
             for v in victims:
                 self.kill_tank(v)
+            boss = getattr(self, "boss", None)
+            if boss is not None and boss.alive:
+                boss.hp -= BOMB_BOSS_DAMAGE
+                boss.flash = 0.2
+                self.boom(boss.cx, boss.cy, 30, big=True, color=(255, 220, 140))
+                if boss.hp <= 0:
+                    self.kill_tank(boss)
             if victims:
                 self.shake = 0.9
         elif kind == P_LIFE:

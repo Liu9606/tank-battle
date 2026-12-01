@@ -7,8 +7,6 @@ import math
 import random
 from collections import deque
 
-import pygame
-
 from config import *          # noqa: F401,F403
 from levels import BASE_CELL, cell_xy
 from entities import _rect_ahead, Tank, Bullet

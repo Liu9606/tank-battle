@@ -19,7 +19,6 @@ pygame.init()
 pygame.display.set_mode((608, 432))
 
 import config as C  # noqa: E402
-import levels as L  # noqa: E402
 import tank as T  # noqa: E402
 from entities import Tank  # noqa: E402
 
