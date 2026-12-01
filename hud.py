@@ -172,7 +172,8 @@ class HudMixin:
             center("按 Enter 重新开始", self.f_sm, C_ACCENT, PAD + 258)
         elif self.state == "victory":
             center("全 部 通 关", self.f_hi, (255, 224, 120), PAD + 110)
-            center("十关全清 · 基地安然无恙", self.f_sm, C_DIM, PAD + 160)
+            # 别写死「十关」：关卡数已经改过两次（3→10→15）
+            center("%d 关全清 · 基地安然无恙" % len(LEVELS), self.f_sm, C_DIM, PAD + 160)
             center("最终得分  %d" % self.score, self.f_md, C_TEXT, PAD + 200)
             center("最高纪录  %d" % self.best, self.f_xs, C_DIM, PAD + 232)
             center("按 Enter 再来一轮", self.f_sm, C_ACCENT, PAD + 268)

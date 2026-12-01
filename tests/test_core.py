@@ -586,7 +586,12 @@ def test_unstick_returns_true_and_frees_tank(game):
 
 
 def test_spawn_forced_when_all_exits_blocked(game):
-    """三出口全堵死时 pending_spawns 必须仍能归零，否则关卡永远打不完。"""
+    """三出口全堵死时 pending_spawns 必须仍能归零，否则关卡永远打不完。
+
+    注意：spawn_enemy() 默认 force=False，出口被占时返回 False，把「要不要强清场」
+    交给调用方计时（否则开阔图上敌人路过出口就会被误判成堵死，soak 里抓到 2 轮）。
+    这里直接测强清场分支，所以显式传 force=True。
+    """
     game.grid = _with_base(_blank_grid())
     for cell in G.ENEMY_SPAWNS:
         c, r = cell
@@ -595,9 +600,40 @@ def test_spawn_forced_when_all_exits_blocked(game):
     game.pending_spawns = 5
     spawned = 0
     for _ in range(200):
-        if game.spawn_enemy():
+        if game.spawn_enemy(force=True):
             spawned += 1
     assert spawned >= 5, "出口全堵死时出兵停摆（历史 bug：pending 卡在 91）"
+
+
+def test_spawn_waits_before_forcing(game):
+    """出口被路过的敌人临时占住时，不应该当场强清场（会误伤 unstick_count）。"""
+    game.grid = _with_base(_blank_grid())
+    for cell in G.ENEMY_SPAWNS:
+        c, r = cell
+        game.grid[r][c] = G.BRICK
+    game.tanks = [game.player]
+    game.spawn_events = 0
+    before_unstick = game.unstick_count
+    assert game.spawn_enemy() is False, "常规出兵在有砖块堵口时应返回 False"
+    assert game.spawn_events == 0, "还没到时间就强清场了"
+    assert game.unstick_count == before_unstick, "常规出兵不该动 _unstick"
+
+
+def test_spawn_force_upgrades_after_timeout(game):
+    """出口持续堵住超过 SPAWN_WAIT_FORCE 秒后，必须真的升级成强清场。"""
+    game.grid = _with_base(_blank_grid())
+    for cell in G.ENEMY_SPAWNS:
+        c, r = cell
+        game.grid[r][c] = G.BRICK
+    game.tanks = [game.player]
+    game.pending_spawns = 3
+    game.spawn_timer = 0.0
+    game.spawn_wait = 0.0
+    frames = int(G.SPAWN_WAIT_FORCE * G.FPS) + 10
+    for _ in range(frames):
+        game._tick_world(1.0 / G.FPS, 1.0)
+    assert game.spawn_events >= 1, "等够了时间却没强清场，关卡会卡住"
+    assert game.pending_spawns < 3, "强清场后 pending_spawns 应该减少"
 
 
 def test_powerup_drops_on_cell_center(game):
@@ -1420,12 +1456,16 @@ def test_hidden_player_shifts_weight_to_base(game):
 
 
 def test_spawned_tanks_get_spread_roles(game):
-    """同屏敌人不能全走同一条路：必须真的分出侧翼包抄的两队。"""
+    """同屏敌人不能全走同一条路：必须真的分出侧翼包抄的两队。
+
+    用 force=True 连出 12 台：常规模式下一次失败就不算成功，而这里目的是
+    验证「每次真正出兵时 role 是否轮转」，不是验证出兵时机。
+    """
     game.tanks = [game.player]
     game.pending_spawns = 12
     roles = []
     for _ in range(12):
-        game.spawn_enemy()
+        game.spawn_enemy(force=True)
         if game.tanks:
             roles.append(game.tanks[-1].role)
     assert set(roles) == {"front", "left", "right"}, "分工没生效：%r" % (roles,)
@@ -1502,3 +1542,205 @@ def test_bfs_path_falls_back_when_role_cell_unreachable(game):
     path = game._bfs_path(tank)
     assert path, "退回正面目标后必须还能找到路"
     assert path[-1] == goal_cell, "退回后应抵达玩家所在格，实际 %r" % (path[-1],)
+
+
+# ---------------------------------------------------------------------------
+# 21. 基地不可达的寻路兜底（2026-12-01 发现：基地是 HARD，BFS 永远到不了）
+# ---------------------------------------------------------------------------
+def test_bfs_reaches_cell_next_to_base(game):
+    """基地本身在 HARD 里，BFS 不该返回空——必须落到基地旁边那格。
+
+    修前实测：15 关 × 3 个出生点，45/45 全返回空路径。后果是所有把基地
+    当目标的敌人（高关卡占 22%~34%）完全没有寻路能力，只会朝目标轴硬推。
+
+    注意必须走 `_bfs_path` 而不是直接调 `_approach_cell`：兜底是在
+    `_bfs_path` 内部生效的，只测 `_approach_cell` 抓不到「没接上」的回归。
+    """
+    base_cell = (G.BASE_CELL[0], G.BASE_CELL[1])
+    bx, by = G.cell_xy(*base_cell)
+    start = (min(C.COLS - 1, max(0, int(bx) // C.TILE)),
+             min(C.ROWS - 1, max(0, int(by) // C.TILE) - 1))
+    approach = game._approach_cell(bx, by)
+    assert approach is not None, "基地周围必须有可站立的格"
+    assert approach != base_cell, "兜底格不能是被判定为 HARD 的基地本身"
+    dist = abs(approach[0] - base_cell[0]) + abs(approach[1] - base_cell[1])
+    assert dist == 1, "兜底格应紧贴基地，实际距 %d 格" % dist
+    # 拿基地格本身当目标一定为空（它本来就是 HARD），这正是要兜底的原因
+    assert game._bfs_to(start, base_cell) == [], "前提：基地格本身不可达"
+
+    # 端到端：让一台敌人盯着基地，`_bfs_path` 必须给出非空路径
+    tank = G.Tank(*G.cell_xy(*start), "normal", "down")
+    game.tanks = [tank]
+    tank.role = "front"
+    tank.tg = None
+    tank.tg_until = 0.0
+    game._target_pos = lambda t: (bx, by)
+    path = game._bfs_path(tank)
+    assert path, "_bfs_path 必须能到基地旁边（修前这里是空）"
+    assert path[-1] == approach, "路径终点应是兜底格，实际 %r" % (path[-1],)
+
+
+def test_approach_cell_is_idempotent_on_open_ground(game):
+    """普通空格不该被挪动，否则所有寻路都会偏移一格。"""
+    cell = (6, 6)
+    assert game.grid[cell[1]][cell[0]] not in C.HARD
+    x, y = G.cell_xy(*cell)
+    assert game._approach_cell(x, y) == cell
+
+
+def test_approach_cell_degrades_to_goal_when_walled_in(game):
+    """四周全是 HARD 时退回原目标格（而不是 None）。
+
+    返回 None 会让 `_bfs_to(start, None)` 拿 None 当下标直接崩，
+    所以这里刻意退化：找不到落脚点就保留原目标，让 BFS 返回空路径，
+    由上层（_bfs_path / pick_dir）走兜底分支。
+    """
+    game.grid = [[C.STEEL for _ in range(C.COLS)] for _ in range(C.ROWS)]
+    inner = (6, 6)
+    x, y = G.cell_xy(*inner)
+    assert game._approach_cell(x, y) == inner
+
+
+# ---------------------------------------------------------------------------
+# 22. 关卡编辑器与地图回灌（maps/*.txt 是源数据，levels.py 是产物）
+# ---------------------------------------------------------------------------
+import editor as E  # noqa: E402
+
+
+def test_editor_roundtrip_every_level():
+    """LEVELS → rows → 文本 → rows 必须完全等价，否则导出会悄悄改地图。"""
+    for i in range(len(G.LEVELS)):
+        rows = E.rows_from_level(i)
+        text = E.rows_to_text(rows)
+        back = E.rows_from_text(text)
+        assert back == rows, "第 %d 关往返不一致" % (i + 1)
+        assert len(back) == C.ROWS
+        assert all(len(r) == C.COLS for r in back)
+
+
+def test_editor_check_matches_validate_for_all_levels():
+    """编辑器的内存校验与 validate_levels.py 的判定必须一致。
+
+    两边各有一套入口（一个读文件、一个读内存），判定逻辑必须同源，
+    否则会出现"编辑器说没问题、命令行说有问题"的分裂。
+    """
+    for i in range(len(G.LEVELS)):
+        rows = E.rows_from_level(i)
+        problems, grid = E.check_rows(rows)
+        assert not problems, "第 %d 关编辑器校验报错：%r" % (i + 1, problems)
+        area = E.V.reachable(grid, E.PLAYER_SPAWN, ignore_brick=True)
+        for k, s in enumerate(E.ENEMY_SPAWNS):
+            assert s in area, "第 %d 关敌人出生点%d 不连通" % (i + 1, k)
+
+
+def test_editor_blank_map_has_base():
+    """新建空图必须自带基地，否则玩家一进关就没有可守的东西。"""
+    rows = E.blank_rows()
+    assert rows[E.BASE_CELL[1]][E.BASE_CELL[0]] == "B"
+    assert sum(row.count("B") for row in rows) == 1
+
+
+def test_editor_export_refuses_empty_maps(tmp_path, monkeypatch):
+    """maps/ 为空时导出必须失败，绝不能生成空 LEVELS 覆盖好文件。"""
+    empty = tmp_path / "maps"
+    empty.mkdir()
+    monkeypatch.setattr(E, "MAPS_DIR", str(empty))
+    target = tmp_path / "levels.py"
+    target.write_text("ORIGINAL", encoding="utf-8")
+    assert E.export_levels(str(target)) is False
+    assert target.read_text(encoding="utf-8") == "ORIGINAL"
+
+
+def test_editor_export_writes_parseable_levels(tmp_path, monkeypatch):
+    """导出产物必须能被解析回 15 关，并且**保留文件里 LEVELS 之外的内容**。
+
+    第一版导出器整个文件重写，导完 levels.py 里的 CH2TILE / ENEMY_SPAWNS /
+    cell_xy 全没了，`import tank` 直接 ImportError：生成器只该改它负责的那一块。
+    """
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    monkeypatch.setattr(E, "MAPS_DIR", str(maps))
+    for i in range(len(G.LEVELS)):
+        E.save_map(i, E.rows_from_level(i))
+    target = tmp_path / "levels.py"
+    target.write_text(
+        "HEAD = 1\n\nLEVELS = [\n    [\n        \".\",\n    ],\n]\n\nTAIL = 2\n",
+        encoding="utf-8")
+    assert E.export_levels(str(target)) is True
+    src = target.read_text(encoding="utf-8")
+    import re
+    m = re.search(r"^LEVELS = \[(.*?)^\]", src, re.S | re.M)
+    assert m, "导出的 levels.py 里找不到 LEVELS"
+    groups = re.findall(r"\[\s*((?:\s*\"[^\"]*\",?)+?)\s*\]", m.group(1), re.S)
+    assert len(groups) == len(G.LEVELS)
+    assert src.startswith("HEAD = 1"), "LEVELS 之前的代码被冲掉了"
+    assert src.rstrip().endswith("TAIL = 2"), "LEVELS 之后的符号被冲掉了"
+
+
+def test_editor_clear_cell_keeps_brush_out_of_base(game):
+    """刷子不能覆盖基地格（会拼出一个没有基地的关卡）。"""
+    ed = E.Editor.__new__(E.Editor)      # 只测绘制逻辑，不建窗口
+    ed.rows = E.rows_from_level(0)
+    ed.dirty = False
+    ed.snap = None
+    ed.hint = ""
+    before = [row[:] for row in ed.rows]
+    ed.paint((C.PAD + (E.BASE_CELL[0] * C.TILE) + 4,
+              C.PAD + 28 + (E.BASE_CELL[1] * C.TILE) + 4), C.BRICK)
+    assert ed.rows == before, "基地格被刷子改掉了"
+    assert "基地" in ed.hint
+
+
+# ---------------------------------------------------------------------------
+# 23. 音效与背景音乐（程序合成，无 external 资源）
+# ---------------------------------------------------------------------------
+import bgm as BGM  # noqa: E402
+
+
+def test_sfx_library_covers_every_triggered_name():
+    """代码里 play() 的名字必须都在库里，否则是静默的哑音。"""
+    names = {"shoot", "hit", "boom", "die", "tick", "clear", "boss", "pick", "steel"}
+    assert names <= set(G.Game().sfx.lib.keys())
+    assert len(G.Game().sfx.lib["combo"]) == 13
+
+
+def test_bgm_renders_every_bar_and_loops(game):
+    """8 小节都要能合成，且 tick 跨过小节边界会推进 bar_i。"""
+    b = game.bgm
+    if not b.ok:
+        pytest.skip("无音频设备")
+    b.start()
+    assert len(b.bars) == len(BGM.MELODY)
+    first = b.bar_i
+    for _ in range(200):
+        b.tick(1 / 60.0)
+    assert b.bar_i != first, "跨过一小节后 bar_i 应该前进"
+
+
+def test_bgm_transpose_rises_with_level(game):
+    """每 3 关升 1 个半音，封顶 +4；不合成也能读出目标值。"""
+    b = game.bgm
+    if not b.ok:
+        pytest.skip("无音频设备")
+    for lv, expect in ((0, 0), (2, 0), (3, 1), (8, 2), (14, 4), (99, 4)):
+        b.transpose = -1
+        b.set_level(lv)
+        assert b.transpose == min(BGM.MAX_TRANSPOSE, lv // 3), "第 %d 关移调错" % (lv + 1)
+
+
+def test_bgm_stop_and_pause_are_safe_without_mixer(game):
+    """无 mixer 时 stop/set_paused 不能抛异常（无头 CI 就是这种情况）。"""
+    b = game.bgm
+    b.stop()
+    b.set_paused(True)
+    b.set_paused(False)
+
+
+def test_game_over_stops_music(game):
+    """游戏结束时必须停 BGM，否则结算画面还在放进行曲。"""
+    if not game.bgm.ok:
+        pytest.skip("无音频设备")
+    game.bgm.start()
+    assert game.bgm.started
+    game.game_over("测试")
+    assert not game.bgm.started

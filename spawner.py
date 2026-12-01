@@ -30,7 +30,15 @@ class SpawnMixin:
         self.tanks.append(p)
         self.player = p
 
-    def spawn_enemy(self):
+    def spawn_enemy(self, force=False):
+        """找位置出敌人。force=False 时只在真的找不到空位时返回 False，
+        把「出口被路过的敌人临时占住」交给调用方累计计时，不要当场强清场。
+
+        以前这里是「一次找不到就立刻清砖 + 推走堵路敌人」，在开阔图上
+        （比如第 7 关顶行是走廊）敌人经常顺着 row 0 路过出生点，
+        于是每隔一会儿就来一次强清场——soak 100 轮里抓到 2 轮，
+        表现为 `spawn_forced=1`、`unsticks=1`，看起来像卡位，其实是误伤。
+        """
         # 选一个空的位置
         order = ENEMY_SPAWNS[self.spawn_pts_i:] + ENEMY_SPAWNS[:self.spawn_pts_i]
         self.spawn_pts_i = (self.spawn_pts_i + 1) % len(ENEMY_SPAWNS)
@@ -40,7 +48,9 @@ class SpawnMixin:
             if self.is_blocked(r) or self.tank_overlap(r, None):
                 continue
             return self._do_spawn(x, y)
-        # 三个出口全被占：以前直接 return False，出兵就此作废，
+        if not force:
+            return False
+        # 出口被持续堵住：以前直接 return False，出兵就此作废，
         # 关卡永远打不完（pending_spawns 永远减不下去）。这里分级强清场。
         for col, row in order:
             x, y = cell_xy(col, row)

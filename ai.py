@@ -170,8 +170,7 @@ class AIMixin:
                  min(ROWS - 1, max(0, int(t.cy) // TILE)))
 
         def _path_to(tx, ty):
-            goal = (min(COLS - 1, max(0, int(tx) // TILE)),
-                    min(ROWS - 1, max(0, int(ty) // TILE)))
+            goal = self._approach_cell(tx, ty)
             return self._bfs_to(start, goal)
 
         tx, ty = self._role_target(t)
@@ -181,6 +180,46 @@ class AIMixin:
                 return path
         tx, ty = self._target_pos(t)
         return _path_to(tx, ty)
+
+    def _approach_cell(self, tx, ty):
+        """把目标点换成「能站人的那一格」。
+
+        基地本身是 HARD（要挡子弹、挡坦克），BFS 永远到不了它。
+        以前 `_target_pos` 有 22%~34% 的概率返回基地中心，这批敌人
+        `_bfs_path` 100% 返回空路径（实测 15 关 × 3 个出生点，45/45 全空），
+        于是只能走 pick_dir 的兜底分支「朝目标轴硬推」——
+        在开阔图上碰巧还能摸到基地，一旦中间有钢块就彻底走不动，
+        而且「后期敌人更想推基地」这条难度曲线实际上是「后期敌人更想发呆」。
+
+        修法：目标格是 HARD 时，改成它四邻里最近的可行走格，
+        这样敌人会寻路到基地旁边，再靠开炮打砖块把口子打开。
+        """
+        goal = (min(COLS - 1, max(0, int(tx) // TILE)),
+                min(ROWS - 1, max(0, int(ty) // TILE)))
+        if self.grid[goal[1]][goal[0]] not in HARD:
+            return goal
+
+        # 目标本身不可站：在它周围一圈里找最近的可行走格
+        gc, gr = goal
+        best = None
+        best_d = 1e9
+        for radius in (1, 2, 3):
+            for dc in range(-radius, radius + 1):
+                for dr in range(-radius, radius + 1):
+                    if max(abs(dc), abs(dr)) != radius:
+                        continue
+                    nc, nr = gc + dc, gr + dr
+                    if not (0 <= nc < COLS and 0 <= nr < ROWS):
+                        continue
+                    if self.grid[nr][nc] in HARD:
+                        continue
+                    d = abs(dc) + abs(dr)
+                    if d < best_d:
+                        best_d = d
+                        best = (nc, nr)
+            if best is not None:
+                return best
+        return goal
 
     def _aims_at_target(self, t):
         """粗判开火是否有意义：正前方通路上没有自家子弹、且大致对得上目标轴"""
@@ -284,7 +323,8 @@ class AIMixin:
         self.shake = 0.6
         self.msg = "BOSS 出现！" if t.form == "cannon" else "冲撞型 BOSS 出现！"
         self.msg_timer = 1.8
-        self.sfx.play("boom")
+        # 三音和弦，比单次爆炸更像「有东西登场」
+        self.sfx.play("boss")
 
     def _boss_tick(self, t, dt):
         """Boss 阶段随血量推进；形态决定攻击方式（炮击 / 冲撞）。"""

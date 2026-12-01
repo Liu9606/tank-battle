@@ -158,6 +158,44 @@ MUTATIONS = [
      '        t.role = ("front", "left", "front", "right")[self.spawn_role_i % 4]',
      '        t.role = "front"',
      "spread_roles"),
+    # 第十三轮：基地兜底。目标是 HARD 时不找落脚点，BFS 直接返回空路径，
+    # 所有「想推基地」的敌人在整张图上失去寻路能力。
+    ("基地目标不再找落脚格（BFS 对基地永远返回空）",
+     "ai.py",
+     "            goal = self._approach_cell(tx, ty)",
+     "            goal = (min(COLS - 1, max(0, int(tx) // TILE)),\n"
+     "                    min(ROWS - 1, max(0, int(ty) // TILE)))",
+     "reaches_cell_next_to_base"),
+    # 第十三轮：导出器只改 LEVELS 块。整文件重写会把 CH2TILE / cell_xy 冲掉。
+    ("导出器整文件重写（冲掉 CH2TILE 与 cell_xy）",
+     "editor.py",
+     "    if m:\n"
+     "        new_src = old[:m.start()] + block_src + old[m.end():]\n"
+     "    else:\n"
+     "        new_src = HEADER + block_src + TAIL",
+     "    new_src = HEADER + block_src + TAIL",
+     "export_writes_parseable"),
+    # 第十三轮：BGM 移调。退回不随关卡变化后，15 关听起来完全一样。
+    ("BGM 移调不再随关卡上升（15 关一个调）",
+     "bgm.py",
+     "        t = min(MAX_TRANSPOSE, max(0, level // 3))",
+     "        t = 0",
+     "transpose_rises"),
+    # 第十三轮：游戏结束停 BGM。不停就会在结算画面继续放进行曲。
+    ("游戏结束不停 BGM（结算画面还在放进行曲）",
+     "tank.py",
+     '        if getattr(self, "bgm", None) is not None:\n'
+     '            self.bgm.stop()\n'
+     '        self.best = max(self.best, self.score)',
+     '        self.best = max(self.best, self.score)',
+     "game_over_stops_music"),
+    # 第十三轮：出兵延迟强清场。取消门控后，开阔图上敌人顺路经过出口
+    # 就会被当成「出口堵死」，每次都要推走一辆车（soak 里表现为 unsticks 虚高）。
+    ("常规出兵不再先等、直接强清场（路过出口被误判成堵死）",
+     "spawner.py",
+     "        if not force:\n            return False",
+     "        if False:\n            return False",
+     "spawn_waits_before_forcing"),
 ]
 
 

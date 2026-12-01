@@ -6,6 +6,46 @@
 
 ## [未发布]
 
+### 新增（第十三轮：编辑器 + BGM + 分工验证）
+- **关卡编辑器 `editor.py`**：可视化画图 + 当场校验 + 导出。数据流改成单向——
+  `maps/level_NN.txt`（13 行纯字符）是源数据，`levels.py` 是产物。
+  画布支持 7 种地块拖拽绘制、`N`/`P` 换关、`V` 校验、`E` 导出、`Tab` 切真实渲染预览；
+  基地格 `(6,12)` 硬编码拒绝改动。校验直接复用 `validate_levels.py` 的判定，不另写一套。
+- **背景音乐 `bgm.py`**：A 小调 8 小节循环，BPM=112，numpy 现场合成，每 3 关升 1 个半音（封顶 +4）。
+  不做预制 wav 的两条理由：违背「单文件 exe + 零外部资源」；固定循环 15 关听起来一模一样。
+- **音效从两种波形扩到四种**：新增三角波（`(2/π)·arcsin(sin φ)`）与锯齿波，每个音头加 4ms 淡入消爆音；
+  新增 `_chord()` 多音叠加。枪声改锯齿 880Hz、死亡改三角 520→90Hz 下滑、Boss 登场用增三和弦。
+  破钢块与道具拾取拆出独立音色（`steel` / `pick`），此前都复用 `hit`。
+
+### 修复（第十三轮）
+- **基地寻路 100% 失败**：`probe_base_bfs.py` 遍历 15 关 × 3 出生点，以基地中心为目标的
+  `_bfs_path` **45/45 全部返回空**——基地格是 `HARD`，BFS 根本到不了。后果不是崩溃，
+  而是所有把基地当目标的敌人在整张图上游荡（只能靠 `pick_dir` 朝轴硬推）。
+  而第十二轮刚把基地权重提到高关卡 34%，等于「每三个敌人有一个在发呆」。
+  修法 `ai.py:_approach_cell()`：目标是 `HARD` 时在 radius 1/2/3 圈找最近可行走格，
+  四周全是 `HARD` 时退回原目标（返回 `None` 会让 `_bfs_to(start, None)` 崩）。
+  修后 0/45 空路径，平均长度 16.6 格。
+- **编辑器首次导出写没了 `levels.py`**：第一版 `export_levels` 整个文件重写，
+  导完 `CH2TILE` / `ENEMY_SPAWNS` / `cell_xy` 全没了，`import tank` 直接 `ImportError`。
+  改为只替换 `LEVELS` 那一块（`re.search(r"^LEVELS = \[.*?^\]\n", ...)`），其余原样保留。
+- **出兵强清场把常态误判成事故**：`spawn_enemy()` 原本一次找不到空位就立刻启动三级强清场
+  （清砖 + 推走堵路敌人 + 全图随机落点）。第 7 关顶行是全开放走廊，敌人顺着路过出生点时
+  出口被临时占住，于是每隔一会儿就凭空消毒一次，`unstick_count` 被刷成假数据
+  （soak100 抓到 seed=1222、seed=2887 两轮）。改为 `spawn_enemy(force=False)`，
+  常规调用返回 `False`，由调用方累积 `spawn_wait` 到 `SPAWN_WAIT_FORCE=1.5` 秒后才升级。
+
+### 测试（第十三轮）
+- 新增 16 条（第 21~23 组）：
+  - 基地寻路兜底 3 条，其中 `test_bfs_reaches_cell_next_to_base` 走端到端 `_bfs_path`
+    （只测 `_approach_cell` 抓不到「没接上」的回归）。
+  - 编辑器 6 条，`test_editor_export_writes_parseable_levels` 断言
+    `src.startswith("HEAD = 1")` 且 `rstrip().endswith("TAIL = 2")`——只有这样才能抓「整文件重写」。
+  - 音效与 BGM 5 条。
+  - 出兵门控 2 条（`test_spawn_waits_before_forcing`、`test_spawn_force_upgrades_after_timeout`）。
+- 变异测试 26 → **31 条**，新增：基地目标不再找落脚格、导出器整文件重写、
+  BGM 移调不再随关卡上升、游戏结束不停 BGM、常规出兵不再先等直接强清场。
+  后两条第一版都漏抓，分别补了端到端断言与 `startswith`/`endswith` 断言。
+
 ### 新增（第十二轮：15 关 + 敌人分工）
 - **关卡从 10 张扩到 15 张**。新增 5 张全部带地形组合，逼玩家用上冰面滑行、水面隔河对射和草丛埋伏：
   「冰湖」（两行连续冰面 + 中央砖块十字）、「双渠」（上下两道水渠只留中间一口）、

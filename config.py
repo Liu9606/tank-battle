@@ -123,6 +123,7 @@ MAX_ALIVE_HARD_CAP = 4            # 上限的硬顶
 MAX_ALIVE_BONUS_LEVEL = 1         # 从第几关（0 基）开始 +1 上限
 SPAWN_SHIELD = 0.8                # 敌人出生保护时长
 SPAWN_FIRST_DELAY = 0.6           # 开局到第一个敌人出现的间隔
+SPAWN_WAIT_FORCE = 1.5            # 出口被堵多久后升级成强清场（推走堵路敌人 / 全图落点）
 BOSS_APPEAR_DELAY = 1.2           # 进 Boss 关到 Boss 出场的间隔
 MSG_LEVEL_TIME = 1.6              # 「第 N 关」提示停留时长
 

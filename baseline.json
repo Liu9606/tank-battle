@@ -38,15 +38,15 @@
     }
   },
   "seed303_L4": {
-    "hash": "308b4d9922ba3a4b7877cb27e7ef89f9cdaa7831a45da17a522a3a33284c6d25",
-    "pixels": "6bab4f7ca510775276bdb717445be867e9cb7a80dbace7c32020c3ba49e59ab6",
+    "hash": "6dccbd1cdabf7f198701268f41b170d17fdeaa92637f40ddcf2bf7257ab0a6e5",
+    "pixels": "0eb651cd30bc17726c5e8979dda5a4ff1bd44db7c992a64f568eba8b0f680fe7",
     "summary": {
       "score": 3470,
       "level_end": 4,
       "tanks": 4,
       "dropped": 2,
       "picked": 1,
-      "bfs": 57,
+      "bfs": 56,
       "stuck": 0,
       "unstick": 0,
       "spawn_forced": 0,
@@ -57,14 +57,14 @@
     }
   },
   "seed404_L8": {
-    "hash": "a24a834f0f0853ad012a64b30174fe801d3361ea5377800357a327a94fb1ad71",
-    "pixels": "c7c874097767c26c0a70c3131517e352c84a06832d3b556da227b58e35eb5bc1",
+    "hash": "9059d63b7c338c71354de3c7ed43cf1e0fc73cc6e8ad5e5888414e4c70f4cf88",
+    "pixels": "f718ef9b43dfde0590b7b90e159c4d062690be44abc6e7b6d3caf29f26920cad",
     "summary": {
-      "score": 4120,
+      "score": 3720,
       "level_end": 8,
       "tanks": 2,
-      "dropped": 4,
-      "picked": 4,
+      "dropped": 5,
+      "picked": 5,
       "bfs": 71,
       "stuck": 0,
       "unstick": 0,
@@ -76,19 +76,19 @@
     }
   },
   "seed505_L9": {
-    "hash": "0fc03de041b99683ea9cd7e7668f68e7fb057cf0320f14de1093b520b0a02f3a",
-    "pixels": "706ac59f3b541cce311c112387dc7db38960bedbc281f7ef424119e044e140ac",
+    "hash": "7ae3bbec3f338791f3ab601405db23077dfaa85c2113bb6f3ffbaa644505fedf",
+    "pixels": "0e9c34b9ffa4e61fec702e52f43f0999cc4885bd3698b56f76d754502cf05dfe",
     "summary": {
-      "score": 2420,
+      "score": 4540,
       "level_end": 9,
-      "tanks": 5,
-      "dropped": 2,
+      "tanks": 1,
+      "dropped": 4,
       "picked": 1,
-      "bfs": 74,
+      "bfs": 56,
       "stuck": 0,
       "unstick": 0,
       "spawn_forced": 0,
-      "combo_max": 2,
+      "combo_max": 6,
       "boss": 1,
       "sniper": 0,
       "bomber": 0

@@ -66,5 +66,11 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: python baseline.py check
 
-      - name: 十关冒烟（每关跑 600 帧不得崩溃）
+      - name: 全关冒烟（每关跑 600 帧不得崩溃）
         run: python smoke_all.py
+
+      - name: 出兵强清场门控（等待窗口内不该误伤）
+        run: python -m pytest -k "spawn_waits or spawn_force_upgrades" -q
+
+      - name: 基地寻路兜底（目标为 HARD 时仍要能走到旁边）
+        run: python probe_base_bfs.py

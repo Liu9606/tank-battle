@@ -56,13 +56,19 @@ class Sfx:
             import numpy as np
             self.np = np
             self.sr = 22050
-            self.lib["shoot"] = self._tone(880, 0.07, "square", 0.18)
-            self.lib["hit"] = self._tone(220, 0.10, "square", 0.22)
-            self.lib["boom"] = self._noise(0.28, 0.30)
-            self.lib["die"] = self._sweep(520, 90, 0.45, 0.30)
-            self.lib["tick"] = self._tone(1320, 0.04, "square", 0.12)
-            self.lib["clear"] = self._sweep(400, 1200, 0.40, 0.22)
-            self.lib["combo"] = [self._tone(320 * 2 ** (i / 12.0), 0.06, "square", 0.16)
+            self.lib["shoot"] = self._tone(880, 0.07, "saw", 0.14, decay=8.0)
+            self.lib["hit"] = self._tone(220, 0.10, "saw", 0.20, decay=6.0)
+            self.lib["boom"] = self._noise(0.34, 0.30, decay=5.0, lp=3)
+            self.lib["die"] = self._sweep(520, 90, 0.45, 0.28, wave="tri", decay=3.5)
+            self.lib["tick"] = self._tone(1320, 0.04, "tri", 0.11, decay=9.0)
+            self.lib["clear"] = self._chord([523.25, 659.25, 783.99, 1046.50],
+                                            0.55, 0.20, wave="tri", decay=3.0)
+            self.lib["boss"] = self._chord([130.81, 155.56, 196.00],
+                                           0.7, 0.24, wave="saw", decay=2.2)
+            self.lib["pick"] = self._sweep(640, 1180, 0.14, 0.16, wave="tri", decay=5.0)
+            self.lib["steel"] = self._tone(340, 0.09, "square", 0.15, decay=10.0)
+            self.lib["combo"] = [self._tone(320 * 2 ** (i / 12.0), 0.06, "tri", 0.15,
+                                            decay=7.0)
                                  for i in range(13)]
             self._setup_channels()
             self.ok = True
@@ -87,35 +93,85 @@ class Sfx:
         arr = np.ascontiguousarray((arr * 32767).astype(np.int16))
         return pygame.sndarray.make_sound(arr)
 
-    def _tone(self, freq, dur, wave, vol):
+    def _tone(self, freq, dur, wave, vol, decay=5.0, attack=0.004):
+        """单音。wave 支持 sine / square / tri / saw。
+
+        早期只有 square：方波在 880Hz 上谐波极密，听起来像「哔」而不是「枪声」，
+        而且所有音效都是方波，打完一局耳朵里全是同一块音色。加 tri（三角波，
+        谐波按 1/n² 衰减，比方波柔和）和 saw（锯齿，谐波最丰富，适合做撞击）。
+        """
         np = self.np
         n = max(1, int(self.sr * dur))
         t = np.arange(n) / self.sr
+        ph = 2 * np.pi * freq * t
         if wave == "square":
-            w = np.sign(np.sin(2 * np.pi * freq * t))
+            w = np.sign(np.sin(ph))
+        elif wave == "tri":
+            # 用 arcsin(sin) 生成三角波：比手写分段线性干净，也没有相位跳变
+            w = (2 / np.pi) * np.arcsin(np.sin(ph))
+        elif wave == "saw":
+            w = 2 * ((freq * t) % 1.0) - 1.0
         else:
-            w = np.sin(2 * np.pi * freq * t)
-        env = np.exp(-np.linspace(0, 5, n))
+            w = np.sin(ph)
+        env = np.exp(-np.linspace(0, decay, n))
+        if attack > 0:
+            # 起始 4ms 淡入，去掉数字合成的爆音（波形从 0 突然跳起会咔一下）
+            a = max(1, int(self.sr * attack))
+            env[:a] *= np.linspace(0.0, 1.0, a)
         return self._mk(w * env, vol)
 
-    def _sweep(self, f0, f1, dur, vol):
+    def _sweep(self, f0, f1, dur, vol, wave="square", decay=4.0):
         np = self.np
         n = max(1, int(self.sr * dur))
         f = np.linspace(f0, f1, n)
         phase = 2 * np.pi * np.cumsum(f) / self.sr
-        w = np.sign(np.sin(phase))
-        env = np.exp(-np.linspace(0, 4, n))
+        if wave == "tri":
+            w = (2 / np.pi) * np.arcsin(np.sin(phase))
+        elif wave == "sine":
+            w = np.sin(phase)
+        else:
+            w = np.sign(np.sin(phase))
+        env = np.exp(-np.linspace(0, decay, n))
+        a = max(1, int(self.sr * 0.004))
+        env[:a] *= np.linspace(0.0, 1.0, a)
         return self._mk(w * env, vol)
 
-    def _noise(self, dur, vol):
+    def _noise(self, dur, vol, decay=6.0, lp=2):
+        """噪声（爆炸）。lp 是低通级数：级数越多越闷。
+
+        老版固定 2 级低通，听起来像「噗」。现在 3 级 + 缓慢衰减，
+        低频尾巴更长，接近炮弹出膛的闷响；再叠一点低频正弦当冲击感。
+        """
         np = self.np
         n = max(1, int(self.sr * dur))
         w = np.random.uniform(-1, 1, n)
-        # 一阶 FIR 低通 + 二次平滑，让爆炸更闷（向量化，无 Python 循环）
-        w = np.convolve(w, np.array([0.55, 0.45]), mode="same")
-        w = np.convolve(w, np.array([0.5, 0.5]), mode="same")
-        env = np.exp(-np.linspace(0, 6, n))
-        return self._mk(w * env, vol)
+        for _ in range(lp):
+            w = np.convolve(w, np.array([0.55, 0.45]), mode="same")
+        # 叠一个下滑的低频正弦当「冲击」：纯噪声没有音高，听不出力度
+        t = np.arange(n) / self.sr
+        thump = 0.45 * np.sin(2 * np.pi * np.linspace(90, 40, n) * t)
+        env = np.exp(-np.linspace(0, decay, n))
+        return self._mk((w * 0.8 + thump) * env, vol)
+
+    def _chord(self, freqs, dur, vol, wave="tri", decay=3.0):
+        """多音叠加，用来做过关/Boss 出现的和弦，比单音扫频有分量。"""
+        np = self.np
+        n = max(1, int(self.sr * dur))
+        t = np.arange(n) / self.sr
+        out = np.zeros(n)
+        for f in freqs:
+            ph = 2 * np.pi * f * t
+            if wave == "tri":
+                out += (2 / np.pi) * np.arcsin(np.sin(ph))
+            elif wave == "square":
+                out += np.sign(np.sin(ph))
+            else:
+                out += np.sin(ph)
+        out /= max(1, len(freqs))
+        env = np.exp(-np.linspace(0, decay, n))
+        a = max(1, int(self.sr * 0.006))
+        env[:a] *= np.linspace(0.0, 1.0, a)
+        return self._mk(out * env, vol)
 
     def play(self, name):
         if not self.ok:

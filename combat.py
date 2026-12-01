@@ -79,9 +79,11 @@ class CombatMixin:
                 self.score += 50
                 self.add_float(cc * TILE + TILE / 2, rr * TILE + TILE / 2, "+50",
                                (220, 230, 245))
+                # 金属被击穿用高频短促的「叮」，与砖块的闷响区分开
+                self.sfx.play("steel")
             else:
                 self.boom(b.x, b.y, 5, color=(220, 230, 245))
-            self.sfx.play("hit")
+                self.sfx.play("hit")
 
     def _bullet_hit_tanks(self, b):
         for t in self.tanks:
@@ -274,7 +276,7 @@ class CombatMixin:
                 if pu.rect.colliderect(p.rect):
                     pu.alive = False
                     self.apply_powerup(pu.kind)
-                    self.sfx.play("tick")
+                    self.sfx.play("pick")
         self.powerups = [pu for pu in self.powerups if pu.alive]
 
     def _update_particles(self, dt, k):

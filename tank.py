@@ -86,6 +86,7 @@ from autopilot import AutopilotMixin
 from physics import PhysicsMixin
 from spawner import SpawnMixin
 from combat import CombatMixin
+from bgm import Bgm
 
 # 再导出给 tests/ 与 probe_*.py：它们习惯用 G.Tank / G.Bullet / G.Powerup /
 # G.cell_xy 直接造实体。用「模块 + 赋值」而不是 from-import，是因为 pyflakes
@@ -130,6 +131,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.f_sm = load_font(14)
         self.f_xs = load_font(12)
         self.sfx = Sfx()
+        self.bgm = Bgm(self.sfx)
         self.field_rect = pygame.Rect(PAD, PAD, PW, PH)
         self.bg_cache = self._make_bg()
         self.state = "menu"
@@ -203,6 +205,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.boss = None
         self.boss_timer = BOSS_APPEAR_DELAY if self.boss_level else 0.0
         self.spawn_timer = SPAWN_FIRST_DELAY
+        self.spawn_wait = 0.0
         self.spawn_pts_i = 0
         self.spawn_role_i = 0
         self.msg = "第 %d 关" % (idx + 1)
@@ -215,6 +218,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.player = None
         self._keep_weapon = getattr(self, "_carry_weapon", 0)
         self.spawn_player()
+        # 每 3 关把 BGM 抬一个半音：同一段动机到后期更紧，但不需要另写曲子
+        if getattr(self, "bgm", None) is not None:
+            self.bgm.set_level(idx)
 
     # -- 事件 ---------------------------------------------------------------
     def handle_events(self):
@@ -228,11 +234,19 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and self.state in ("menu", "gameover", "victory"):
                     self.reset_game()
                     self.state = "playing"
+                    if getattr(self, "bgm", None) is not None:
+                        self.bgm.stop()
+                        self.bgm.start()
                 elif k == pygame.K_r and self.state != "menu":
                     self.reset_game()
                     self.state = "playing"
+                    if getattr(self, "bgm", None) is not None:
+                        self.bgm.stop()
+                        self.bgm.start()
                 elif k == pygame.K_p and self.state == "playing":
                     self.paused = not self.paused
+                    if getattr(self, "bgm", None) is not None:
+                        self.bgm.set_paused(self.paused)
 
     # -- 更新 ---------------------------------------------------------------
     def update(self, dt):
@@ -266,6 +280,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         # 震屏用指数衰减而不是线性：线性在末尾会突然停住，指数是"慢慢静下来"
         if self.shake > 0:
             self.shake = max(0.0, self.shake - self.shake * SHAKE_DECAY * dt - 0.02 * dt)
+        if getattr(self, "bgm", None) is not None:
+            self.bgm.tick(dt)
 
     def _tick_levelclear(self, dt, k):
         """过关界面：只跑粒子与倒计时，到点进下一关。
@@ -429,7 +445,20 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         max_alive = MAX_ALIVE_BASE + (1 if self.level >= MAX_ALIVE_BONUS_LEVEL else 0)
         if (self.pending_spawns > 0 and alive_enemies < min(MAX_ALIVE_HARD_CAP, max_alive)
                 and self.spawn_timer <= 0):
-            if self.spawn_enemy():
+            # 先试常规出兵；出口被路过的敌人临时占住时不要当场强清场，
+            # 累积 spawn_wait 秒后仍然出不来才升级成强清场（见 spawner.spawn_enemy）。
+            ok = self.spawn_enemy()
+            if not ok:
+                self.spawn_wait += dt
+                if self.spawn_wait >= SPAWN_WAIT_FORCE:
+                    ok = self.spawn_enemy(force=True)
+                    self.spawn_wait = 0.0
+                    if ok:
+                        self.spawn_timer = max(SPAWN_INTERVAL_MIN,
+                                               SPAWN_INTERVAL_BASE - self.level * SPAWN_INTERVAL_STEP)
+            else:
+                self.spawn_wait = 0.0
+            if ok:
                 self.pending_spawns -= 1
                 self.spawn_timer = max(SPAWN_INTERVAL_MIN,
                                        SPAWN_INTERVAL_BASE - self.level * SPAWN_INTERVAL_STEP)
@@ -500,6 +529,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         if self.state == "gameover":
             return
         self.state = "gameover"
+        if getattr(self, "bgm", None) is not None:
+            self.bgm.stop()
         self.best = max(self.best, self.score)
         self.best_level = max(self.best_level, self.level + 1)
         self.runs += 1
@@ -527,6 +558,11 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             self.handle_events()
             if smoke_frames or auto:
                 self._smoke_input()
+            # 进入 playing 后自动起播；无头冒烟不播（省下合成时间，也不测音频）
+            if (not smoke_frames and self.state == "playing" and not self.paused
+                    and getattr(self, "bgm", None) is not None
+                    and not self.bgm.started):
+                self.bgm.start()
             self.update(dt)
             self.draw()
             pygame.display.flip()
