@@ -196,6 +196,28 @@ MUTATIONS = [
      "        if not force:\n            return False",
      "        if False:\n            return False",
      "spawn_waits_before_forcing"),
+    # 第十四轮：补给站。三处「削弱机制但不报错」的变异——都只在特定玩法路径
+    # 上表现出来，靠肉眼打一局基本看不出来。
+    ("补给站路过就充能（不需要站桩，机制退化成白送护盾）",
+     "physics.py",
+     "        if moved or not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:",
+     "        if not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:",
+     "depot_does_not_charge_while_moving"),
+    ("补给站充能后不给护盾（充了个寂寞）",
+     "physics.py",
+     "            tank.shield = max(tank.shield, DEPOT_SHIELD_TIME)",
+     "            tank.shield = max(tank.shield, 0.0)",
+     "depot_charges_only_after_full_time"),
+    ("补给站不进冷却（原地连点可以无限刷护盾）",
+     "physics.py",
+     "            self.depot_cd[(c, r)] = DEPOT_COOLDOWN",
+     "            self.depot_cd[(c, r)] = 0.0",
+     "depot_goes_on_cooldown"),
+    ("补给站离开后进度不清零（来回蹭两下就充能）",
+     "physics.py",
+     "            tank.depot_charge = 0.0\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
+     "            tank.depot_charge = tank.depot_charge\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
+     "depot_resets_when_player_leaves"),
 ]
 
 

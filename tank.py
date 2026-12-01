@@ -176,15 +176,31 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.load_level(0)
 
     def load_level(self, idx):
-        # 关卡序号夹在有效范围内：正常流程打完第 10 关会进 victory，
+        # 关卡序号夹在有效范围内：正常流程打完最后一关会进 victory，
         # 不再回卷到第 1 张图继续累加关卡号（那会让 HUD 显示 11/10）。
         idx = max(0, min(len(LEVELS) - 1, idx))
         self.level = idx
+        self._load_grid(idx)
+        self._reset_level_state(idx)
+        self.spawn_player()
+        # 每 3 关把 BGM 抬一个半音：同一段动机到后期更紧，但不需要另写曲子
+        if getattr(self, "bgm", None) is not None:
+            self.bgm.set_level(idx)
+
+    def _load_grid(self, idx):
+        """把关卡字符串铺成 self.grid（补足到 COLS×ROWS）。"""
         data = LEVELS[idx % len(LEVELS)]
-        self.grid = [[CH2TILE.get(ch, EMPTY) for ch in row.ljust(COLS, ".")] for row in data[:ROWS]]
+        self.grid = [[CH2TILE.get(ch, EMPTY) for ch in row.ljust(COLS, ".")]
+                     for row in data[:ROWS]]
         while len(self.grid) < ROWS:
             self.grid.append([EMPTY] * COLS)
 
+    def _reset_level_state(self, idx):
+        """清空实体与所有「本关专属」的计数器。
+
+        这些字段全是「进关时必须归零」的，漏一个就会出现跨关串味
+        （历史上漏过 _keep_weapon 与 depot_cd，表现是复活掉级和补给站不进冷却）。
+        """
         self.tanks = []
         self.bullets = []
         self.particles = []
@@ -200,14 +216,18 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         # 每 BOSS_LEVEL_STEP 关一场 Boss 战（第 5/10/15… 关），杂兵数量减半
         self.boss_level = (idx + 1) % BOSS_LEVEL_STEP == 0
         if self.boss_level:
-            self.pending_spawns = max(BOSS_PENDING_MIN,
-                                      (ENEMY_BASE + idx * ENEMY_PER_LEVEL) // BOSS_PENDING_DIV)
+            self.pending_spawns = max(
+                BOSS_PENDING_MIN,
+                (ENEMY_BASE + idx * ENEMY_PER_LEVEL) // BOSS_PENDING_DIV)
         self.boss = None
         self.boss_timer = BOSS_APPEAR_DELAY if self.boss_level else 0.0
         self.spawn_timer = SPAWN_FIRST_DELAY
         self.spawn_wait = 0.0
         self.spawn_pts_i = 0
         self.spawn_role_i = 0
+        # 补给站：格子 -> 剩余冷却秒数；depot_used 只用于遥测
+        self.depot_cd = {}
+        self.depot_used = 0
         self.msg = "第 %d 关" % (idx + 1)
         self.msg_timer = MSG_LEVEL_TIME
         self.level_done_timer = 0.0
@@ -217,10 +237,6 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.shake = 0.0
         self.player = None
         self._keep_weapon = getattr(self, "_carry_weapon", 0)
-        self.spawn_player()
-        # 每 3 关把 BGM 抬一个半音：同一段动机到后期更紧，但不需要另写曲子
-        if getattr(self, "bgm", None) is not None:
-            self.bgm.set_level(idx)
 
     # -- 事件 ---------------------------------------------------------------
     def handle_events(self):
@@ -269,6 +285,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
 
         self._tick_player(dt, k)
         self._tick_tank_timers(dt)
+        self._tick_depot_cooldowns(dt)
+        self._tick_depot(self.player, dt)
         self._tick_enemies(dt, k)
         self._tick_world(dt, k)
 
@@ -429,12 +447,23 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                     self.fire(t)
 
     def _tick_world(self, dt, k):
-        """子弹 / 粒子 / 道具 / 出兵 / 重生 / 清理 / 过关判定。"""
+        """世界节拍：子弹 / 粒子 / 道具 → 出兵 → 重生 → 清理 → 结算 → 过关。"""
         self.update_bullets(dt, k)
         self._update_particles(dt, k)
         self._update_powerups(dt)
+        alive_enemies = self._tick_spawner(dt)
+        self._tick_respawn(dt)
+        # 清理
+        self.tanks = [t for t in self.tanks if t.alive or t.kind == "player"]
+        # 结算排队：基地被毁 / 命用完时先让爆炸播完，这期间不再判过关
+        self._tick_over_pending(dt)
+        if self._over_pending is not None:
+            self.level_done_timer = 0.0
+            return
+        self._tick_level_done(dt, alive_enemies)
 
-        # 出兵
+    def _tick_spawner(self, dt):
+        """出兵 + Boss 登场。返回本帧开始时的存活敌人数（供过关判定用）。"""
         self.spawn_timer -= dt
         # Boss 关：先放 Boss，再放杂兵
         if self.boss_timer > 0:
@@ -453,17 +482,16 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 if self.spawn_wait >= SPAWN_WAIT_FORCE:
                     ok = self.spawn_enemy(force=True)
                     self.spawn_wait = 0.0
-                    if ok:
-                        self.spawn_timer = max(SPAWN_INTERVAL_MIN,
-                                               SPAWN_INTERVAL_BASE - self.level * SPAWN_INTERVAL_STEP)
             else:
                 self.spawn_wait = 0.0
             if ok:
                 self.pending_spawns -= 1
                 self.spawn_timer = max(SPAWN_INTERVAL_MIN,
                                        SPAWN_INTERVAL_BASE - self.level * SPAWN_INTERVAL_STEP)
+        return alive_enemies
 
-        # 玩家重生
+    def _tick_respawn(self, dt):
+        """玩家被击毁后的重生倒计时；命用完了排一次结算。"""
         if self.player is not None and not self.player.alive:
             self.respawn_timer -= dt
             if self.respawn_timer <= 0:
@@ -472,16 +500,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 else:
                     self._request_game_over("坦克全部损失", OVER_DELAY_DEATH)
 
-        # 清理
-        self.tanks = [t for t in self.tanks if t.alive or t.kind == "player"]
-
-        # 结算排队：基地被毁 / 命用完时先让爆炸播完，这期间不再判过关
-        self._tick_over_pending(dt)
-        if self._over_pending is not None:
-            self.level_done_timer = 0.0
-            return
-
-        # 过关判定
+    def _tick_level_done(self, dt, alive_enemies):
+        """过关判定：敌军出完且场上清空，再等一小会确认没有漏网的。"""
         if self.pending_spawns <= 0 and alive_enemies == 0 and self.state == "playing":
             self.level_done_timer += dt
             if self.level_done_timer > LEVEL_DONE_DELAY:
@@ -579,14 +599,14 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                          len(self.tanks), len(self.bullets), self.pending_spawns, self.msg))
                 print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
                       "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d "
-                      "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d"
+                      "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d depots=%d"
                       % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
                          self.steel_breaks,
                          self.player.weapon if self.player else -1,
                          self.total_kills, self.best,
                          self.stuck_events, self.unstick_count, self.spawn_events,
                          self.max_combo, self.boss_killed,
-                         self.sniper_shots, self.bomber_expl))
+                         self.sniper_shots, self.bomber_expl, self.depot_used))
                 self.running = False
         pygame.quit()
 

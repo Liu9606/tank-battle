@@ -9,10 +9,11 @@ SRC = "levels.py"
 COLS, ROWS = 13, 13
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
 WATER, ICE = 5, 6
-SOLID = (BRICK, STEEL, BASE, WATER)   # 挡坦克
+DEPOT = 7
+SOLID = (BRICK, STEEL, BASE, WATER)   # 挡坦克（补给站不挡，要能开上去）
 HARD = (STEEL, BASE, WATER)           # 不可打穿，连通性硬阻挡
 CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
-           "~": WATER, "=": ICE}
+           "~": WATER, "=": ICE, "D": DEPOT}
 PLAYER_SPAWN = (3, 12)
 BASE_CELL = (6, 12)
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
@@ -95,6 +96,11 @@ def main():
         # 水渠不能把地图割裂成死角：统计水格数量，提示设计意图
         water = sum(1 for row in grid for t in row if t == WATER)
         ice = sum(1 for row in grid for t in row if t == ICE)
+        depots = [(c, r) for r, row in enumerate(grid)
+                  for c, t in enumerate(row) if t == DEPOT]
+        for cell in depots:
+            if cell not in area:
+                problems.append("补给站 %r 玩家到不了" % (cell,))
         total_water += water
         total_ice += ice
         if water and len(area) < COLS * ROWS * 0.55:
@@ -106,10 +112,10 @@ def main():
                 counts[t] = counts.get(t, 0) + 1
 
         status = "OK" if not problems else "FAIL"
-        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 水=%2d 冰=%2d 空=%3d"
+        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 水=%2d 冰=%2d 补给=%d 空=%3d"
               % (i, status, counts.get(BRICK, 0), counts.get(STEEL, 0),
                  counts.get(GRASS, 0), counts.get(WATER, 0), counts.get(ICE, 0),
-                 counts.get(EMPTY, 0)))
+                 counts.get(DEPOT, 0), counts.get(EMPTY, 0)))
         for p in problems:
             print("        - %s" % p)
         if problems:

@@ -34,7 +34,7 @@ import sys
 import pygame
 
 from config import (TILE, COLS, ROWS, PW, PH, PAD, FPS,
-                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE,
+                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT,
                     SOLID, C_BG, C_ACCENT)
 import levels as L
 import validate_levels as V
@@ -45,7 +45,7 @@ MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps")
 
 # 地块 → 字符（导出用）。顺序即调色板顺序。
 TILE_CH = [(EMPTY, "."), (BRICK, "#"), (STEEL, "@"), (GRASS, "G"),
-           (BASE, "B"), (WATER, "~"), (ICE, "=")]
+           (BASE, "B"), (WATER, "~"), (ICE, "="), (DEPOT, "D")]
 CH_TILE = {ch: t for t, ch in TILE_CH}
 
 # 编辑器配色：与游戏内一致，但提高对比度方便分辨（尤其草与空地）
@@ -57,6 +57,7 @@ PALETTE = {
     BASE: ((232, 196, 64), "基地 B"),
     WATER: ((28, 62, 128), "水面 ~"),
     ICE: ((128, 186, 214), "冰面 ="),
+    DEPOT: ((72, 66, 44), "补给 D"),
 }
 
 BASE_CELL = V.BASE_CELL
@@ -203,13 +204,14 @@ HEADER = '''# -*- coding: utf-8 -*-
 每关 13×13，字符含义见 CH2TILE：
     .  空地      #  砖块（可打穿）    @  钢块（需二级武器）
     G  草丛      B  基地              ~  水面      =  冰面
+    D  补给站（开上去停 1.5 秒给护盾，之后该格冷却）
 改地图后必须跑 python validate_levels.py 校验。
 
 本文件由 editor.py --export 生成（源数据在 maps/level_NN.txt）。
 手改这里也能跑，但下次导出会被覆盖；要长期改图请改 maps/ 再用编辑器导出。
 """
 from config import (TILE, ALIGN,
-                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE)
+                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT)
 
 
 LEVELS = [
@@ -218,7 +220,7 @@ LEVELS = [
 
 TAIL = '''
 CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
-           "~": WATER, "=": ICE}
+           "~": WATER, "=": ICE, "D": DEPOT}
 
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
 PLAYER_SPAWN = (3, 12)

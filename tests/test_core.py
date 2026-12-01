@@ -1744,3 +1744,115 @@ def test_game_over_stops_music(game):
     assert game.bgm.started
     game.game_over("测试")
     assert not game.bgm.started
+
+
+# ---------------------------------------------------------------- 24. 补给站
+def _put_player_on(game, col, row):
+    p = game.player
+    p.x, p.y = G.cell_xy(col, row)
+    p.depot_charge = 0.0
+    p._depot_prev = (p.x, p.y)   # 假装上一帧就站这儿，第一次调用不算"移动"
+    return p
+
+
+def _find_depot(game):
+    for r in range(C.ROWS):
+        for c in range(C.COLS):
+            if game.grid[r][c] == C.DEPOT:
+                return (c, r)
+    return None
+
+
+def test_every_level_has_a_depot(game):
+    """每关都得有补给站，否则这个机制在高关卡等于不存在。"""
+    for idx in range(len(G.LEVELS)):
+        game.load_level(idx)
+        assert _find_depot(game) is not None, "第 %d 关没有补给站" % (idx + 1)
+
+
+def test_depot_is_driveable_but_blocks_bullets(game):
+    """补给站必须能开上去（不在 SOLID 里）但子弹打不穿（不在 BULLET_BLOCK 里）。"""
+    cell = _find_depot(game)
+    game.grid = [[C.EMPTY] * C.COLS for _ in range(C.ROWS)]
+    game.grid[cell[1]][cell[0]] = C.DEPOT
+    p = _put_player_on(game, cell[0], cell[1])
+    assert not game.is_blocked(p.rect), "补给站挡住了坦克，玩家开不上去"
+    assert C.DEPOT not in C.SOLID
+    assert C.DEPOT not in C.BULLET_BLOCK
+
+
+def test_depot_charges_only_after_full_time(game):
+    """站满 DEPOT_CHARGE_TIME 才给护盾，差一帧都不行。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    p.shield = 0.0
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) - 3):
+        game._tick_depot(p, dt)
+    assert p.shield == 0.0, "没充够时间就发护盾"
+    for _ in range(10):
+        game._tick_depot(p, dt)
+    assert p.shield > 0.0, "充能满了却没发护盾"
+    assert p.shield == pytest.approx(C.DEPOT_SHIELD_TIME, abs=0.2)
+
+
+def test_depot_goes_on_cooldown_after_use(game):
+    """充能后该格必须进冷却，冷却内再站也不给——否则找到一个点站着就无敌了。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
+        game._tick_depot(p, dt)
+    assert game.depot_cd.get(cell, 0.0) > 0.0
+    p.shield = 0.0
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 30):
+        game._tick_depot(p, dt)
+    assert p.shield == 0.0, "冷却期内又充上护盾了"
+
+
+def test_depot_recharges_after_cooldown_expires(game):
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
+        game._tick_depot(p, dt)
+    while game.depot_cd.get(cell, 0.0) > 0:
+        game._tick_depot_cooldowns(dt)
+    p.shield = 0.0
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
+        game._tick_depot(p, dt)
+    assert p.shield > 0.0, "冷却结束后补给站失效"
+
+
+def test_depot_resets_when_player_leaves(game):
+    """中途开走，进度必须清零，不能回来接着充。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    dt = 1.0 / C.FPS
+    for _ in range(20):
+        game._tick_depot(p, dt)
+    assert p.depot_charge > 0.0
+    p.x, p.y = G.cell_xy(0, C.ROWS - 1)
+    game._tick_depot(p, dt)
+    assert p.depot_charge == 0.0, "离开后进度没清"
+
+
+def test_depot_does_not_charge_while_moving(game):
+    """滑过补给站不算站着，否则冰面惯性顺路就把护盾捡了。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    dt = 1.0 / C.FPS
+    for _ in range(10):
+        p.x += 1.5              # 一边充一边挪
+        game._tick_depot(p, dt)
+    assert p.depot_charge == 0.0, "移动中也在充能"
+
+
+def test_depot_charge_resets_on_respawn(game):
+    """玩家死亡复活后不该继承上一具身体的充能进度。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    p.depot_charge = 1.2
+    game.kill_tank(p)
+    game.spawn_player()
+    assert game.player.depot_charge == 0.0

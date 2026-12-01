@@ -233,3 +233,41 @@ class PhysicsMixin:
             # 在草里开火会暴露自己，否则玩家可以蹲草无伤清场
             if self._in_grass(tank):
                 tank.reveal = GRASS_REVEAL_FIRE
+
+    def _cell_at(self, tank):
+        return (int(tank.cx) // TILE, int(tank.cy) // TILE)
+
+    def _tick_depot(self, tank, dt):
+        """补给站：站上去不动、累计 DEPOT_CHARGE_TIME 秒后给护盾，该格进入冷却。
+
+        为什么要求「站着不动」而不是「路过就充」：路过给护盾等于凭移动顺手拿，
+        玩家不会为它改变路线；要求站桩才把「要不要冒险停在这」变成一次决策。
+        移动与否用「上一帧位置有没有变」判断，不读按键——这样冰面惯性滑过去
+        也算移动，不会出现滑过补给站顺带充能。
+        """
+        if tank is None or not tank.alive:
+            return
+        prev = getattr(tank, "_depot_prev", None)
+        tank._depot_prev = (tank.x, tank.y)
+        moved = prev is not None and (abs(tank.x - prev[0]) + abs(tank.y - prev[1])) > 0.3
+        c, r = self._cell_at(tank)
+        if moved or not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:
+            tank.depot_charge = 0.0
+            return
+        if self.depot_cd.get((c, r), 0.0) > 0:
+            tank.depot_charge = 0.0
+            return
+        tank.depot_charge += dt
+        if tank.depot_charge >= DEPOT_CHARGE_TIME:
+            tank.depot_charge = 0.0
+            tank.shield = max(tank.shield, DEPOT_SHIELD_TIME)
+            self.depot_cd[(c, r)] = DEPOT_COOLDOWN
+            self.depot_used += 1
+            self.add_float(tank.cx, tank.cy - 26, "充能", C_DEPOT_HI)
+            self.sfx.play("pick")
+
+    def _tick_depot_cooldowns(self, dt):
+        for key in list(self.depot_cd):
+            self.depot_cd[key] -= dt
+            if self.depot_cd[key] <= 0:
+                del self.depot_cd[key]

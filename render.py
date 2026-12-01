@@ -125,8 +125,36 @@ class RenderMixin(HudMixin):
                     pygame.draw.rect(s, C_ICE_HI, (x, y, TILE, 2))
                     pygame.draw.line(s, C_ICE_HI, (x + 4, y + TILE - 5), (x + TILE - 5, y + 4), 2)
                     pygame.draw.line(s, (96, 148, 178), (x + 9, y + TILE - 3), (x + TILE - 3, y + 9), 1)
+                elif t == DEPOT:
+                    self.draw_depot(s, x, y, c, r)
                 elif t == BASE:
                     self.draw_base(s, x, y)
+
+    def draw_depot(self, s, x, y, col, row):
+        """补给站：冷却中画成暗格，可用时黄框 + 中心闪电。
+
+        充能进度画成格子四边由下往上长的黄条——放在格内而不是另开 HUD，
+        是因为玩家盯着自己脚下，视线不该被拉到侧栏去。
+        """
+        cd = self.depot_cd.get((col, row), 0.0)
+        pygame.draw.rect(s, C_DEPOT, (x, y, TILE, TILE))
+        if cd > 0:
+            pygame.draw.rect(s, (52, 50, 40), (x, y, TILE, TILE), 2)
+            return
+        pygame.draw.rect(s, C_DEPOT_LO, (x, y, TILE, TILE), 2)
+        # 闪电标记
+        pts = [(x + 17, y + 6), (x + 11, y + 17), (x + 15, y + 17),
+               (x + 13, y + 26), (x + 21, y + 14), (x + 16, y + 14)]
+        pygame.draw.polygon(s, C_DEPOT_HI, pts)
+        # 充能进度画在格子顶边的 3px 条上，不从底部往上长：
+        # 坦克是 26px、格子 32px，玩家站上去正好把格心挡住，
+        # 底部往上长的条会被自己的车体遮掉大半（截图实测只看得到黄框）。
+        # 顶边这条在坦克上沿之外，任何朝向都不会被挡。
+        p = getattr(self.player, "depot_charge", 0.0)
+        if p > 0:
+            w = int((TILE - 4) * min(1.0, p / DEPOT_CHARGE_TIME))
+            pygame.draw.rect(s, C_DEPOT_HI, (x + 2, y + 1, TILE - 4, 3))
+            pygame.draw.rect(s, (24, 22, 16), (x + 2 + w, y + 1, TILE - 4 - w, 3))
 
     def draw_base(self, s, x, y):
         pygame.draw.rect(s, (40, 30, 10), (x, y, TILE, TILE))

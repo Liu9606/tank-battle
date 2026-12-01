@@ -21,7 +21,8 @@ FPS = 60
 
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
 WATER, ICE = 5, 6
-# 挡坦克的：水也不可越过（子弹能飞过水面）
+DEPOT = 7
+# 挡坦克的：水也不可越过（子弹能飞过水面）；补给站可以开上去
 SOLID = (BRICK, STEEL, BASE, WATER)
 # 永久硬阻挡：钢块打不穿、基地不能压、水坦克过不去
 HARD = (STEEL, BASE, WATER)
@@ -48,6 +49,9 @@ C_WATER     = (28, 62, 128)
 C_WATER_HI  = (74, 132, 216)
 C_ICE       = (128, 186, 214)
 C_ICE_HI    = (208, 240, 252)
+C_DEPOT     = (72, 66, 44)
+C_DEPOT_HI  = (255, 214, 96)
+C_DEPOT_LO  = (120, 96, 40)
 C_BASE      = (232, 196, 64)
 C_PLAYER    = (220, 208, 76)
 C_PLAYER_2  = (248, 236, 132)
@@ -165,6 +169,12 @@ ICE_SLIDE_DECAY = 2.6             # 离开按键后冰面惯性衰减速度（�
 # 草丛隐匿：玩家站在草里时，超出这个距离的敌人看不到他
 GRASS_HIDE_DIST = 96              # 约 3 格；贴脸（<此值）仍会被发现
 GRASS_REVEAL_FIRE = 1.2           # 在草里开火会暴露自己这么多秒
+
+# 补给站：玩家开上去原地停留 DEPOT_CHARGE_TIME 秒可以充一次护盾，
+# 之后这格进入冷却，逼玩家换点（否则找到一个站住不动就无敌了）。
+DEPOT_CHARGE_TIME = 1.5           # 站桩充能所需时间
+DEPOT_SHIELD_TIME = 4.0           # 充能成功给的护盾时长
+DEPOT_COOLDOWN = 12.0             # 同一格再次可用前的冷却
 
 # --- 玩家 ---
 PLAYER_SHIELD = 3.0               # 复活无敌时长
