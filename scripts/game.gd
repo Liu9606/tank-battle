@@ -138,7 +138,7 @@ func _find_spawn_cell() -> Vector2i:
 func _process(delta: float) -> void:
 	match state:
 		State.MENU:
-			if Input.is_action_just_pressed("fire") or Input.is_key_pressed(KEY_ENTER):
+			if Input.is_action_just_pressed("fire") or Input.is_key_pressed(KEY_ENTER) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				start_game()
 		State.PLAYING:
 			_update_playing(delta)
@@ -462,13 +462,13 @@ func _drop_powerup(pos: Vector3) -> void:
 	powerups_parent.add_child(p)
 
 # ---------- 相机 ----------
+const CAM_OFFSET := Vector3(0, 32, 16)
+
 func _update_camera(_delta: float) -> void:
-	if player == null or not is_instance_valid(player):
-		return
-	var target := player.global_position + Vector3(0, 26, 18)
-	cam.global_position = cam.global_position.lerp(target, 0.08)
-	var look := player.global_position
-	cam.look_at(look, Vector3.UP)
+	var focus: Vector3 = player.global_position if (player != null and is_instance_valid(player)) else Vector3.ZERO
+	var target := focus + CAM_OFFSET
+	cam.global_position = cam.global_position.lerp(target, 0.1)
+	cam.look_at(focus, Vector3.UP)
 
 # ---------- 存档 ----------
 func _load_save() -> void:

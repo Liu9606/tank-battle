@@ -8,7 +8,7 @@
 script = ExtResource("1_game")
 
 [node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, -0.83, 0.56, 0, 0.56, 0.83, 0, 26, 18)
+transform = Transform3D(1, 0, 0, 0, -0.89, 0.45, 0, -0.45, -0.89, 0, 32, 16)
 fov = 55.0
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
