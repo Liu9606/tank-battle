@@ -137,6 +137,13 @@ MUTATIONS = [
      "        rng = self._rng_render",
      "        import random as _gr; rng = _gr",
      "draw_does_not"),
+    # 第十轮那条视觉事故：遮罩 alpha 190 时第 10 关钢块正好压在通关文案上，
+    # 「十关全清 · 基地安然无恙」被灰方块截成两段。测试按像素约束，不锁 alpha 数值。
+    ("覆盖层遮罩调回 190（钢块透出来截断通关文案）",
+     "hud.py",
+     "        overlay.fill((0, 0, 0, 248))",
+     "        overlay.fill((0, 0, 0, 190))",
+     "overlay_hides"),
 ]
 
 

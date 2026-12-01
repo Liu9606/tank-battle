@@ -134,8 +134,13 @@ class HudMixin:
     def draw_overlay(self, s):
         if self.state == "playing" and not self.paused:
             return
+        # alpha 248 是按最亮地块反推的：钢块 (176,184,196) 透 3% 后约 (6,6,7)，
+        # 和 (2,2,2) 的背景几乎分不出；而 190 时透 25% 会变成 (45,47,50)，
+        # 正好在第 10 关把「十关全清 · 基地安然无恙」截成两段（截图实锤）。
+        # 试过在文字区另铺一块更深的小板，那块板的边缘会在菜单页留下可见矩形，
+        # 所以改成整层一起加深：没有边界，也不用管每个状态的文字落在哪。
         overlay = pygame.Surface((PW, PH), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 190))
+        overlay.fill((0, 0, 0, 248))
         s.blit(overlay, (PAD, PAD))
 
         cx = PAD + PW // 2

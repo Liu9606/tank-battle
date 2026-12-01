@@ -128,8 +128,8 @@ tank-battle/
 ├── validate_levels.py   关卡地图校验（尺寸/基地/出生点/连通性/水域割裂）
 ├── baseline.py          行为基线快照（重构前后逐帧比对逻辑 + 像素哈希）
 ├── analyze_structure.py 列出各类/函数起止行与行数（评估拆分工作量）
-├── tests/test_core.py   pytest 回归测试（113 条 / 89 个用例）
-├── mutate_test.py       变异测试（23 条，验证回归测试本身有效）
+├── tests/test_core.py   pytest 回归测试（115 条 / 91 个用例）
+├── mutate_test.py       变异测试（24 条，验证回归测试本身有效）
 ├── run_tests.bat        一键跑完校验 + pytest + 变异测试
 ├── smoke_all.py         十关冒烟（每关 600 帧，CI 里跑）
 ├── pytest.ini           pytest 配置
@@ -221,7 +221,7 @@ python validate_levels.py
 ## 回归测试
 
 ```powershell
-python -m pytest          # 113 条，约 9 秒
+python -m pytest          # 115 条，约 9 秒
 python mutate_test.py     # 变异测试，验证这些测试真的能抓 bug
 run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测试
 ```
@@ -249,7 +249,7 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 
 `mutate_test.py` 会故意把源码改成「错误但语法合法」的版本，跑对应测试，期望**至少一个测试失败**。如果改坏了测试还全绿，说明这条测试是假保护。
 
-当前结果：**23/23 个变异全部被抓住**。
+当前结果：**24/24 个变异全部被抓住**。
 
 ```
 [抓到] 水混进 BULLET_BLOCK（坦克能隔河互射变成子弹被河挡住）
@@ -284,7 +284,7 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 
 ## 行为基线（重构用）
 
-改代码结构、但要求「行为绝对不变」时用它。113 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
+改代码结构、但要求「行为绝对不变」时用它。115 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
 
 ```powershell
 python baseline.py save     # 改动前存基线
@@ -414,6 +414,7 @@ foreach ($i in 1..10) {
 | 存档被玩家改坏就打不开 | `{"best":"abc"}` → `ValueError`，双击闪退 | `int(x or 0)` 挡不住 str / dict / inf，且这段在 `Game()` 构造里 → 统一走 `safe_int()`，包住三种异常并夹上下界 |
 | 炸弹秒杀 Boss | 抽到炸弹等于跳过整场 Boss 战 | `P_BOMB` 的 `victims` 把 Boss 也算进去了 → Boss 排除在外，只掉 `BOMB_BOSS_DAMAGE` 血 |
 | 渲染偷抽全局随机 | 改画面效果就把敌人 AI 决策全推偏（基线五个场景逻辑轨迹全变） | `_shake_offset` 用模块级 `random` 取噪声，震屏时长变化改变了全局随机流消耗次数 → 改用 `self._rng_render` 专用实例，并补测试钉死「draw 不得消耗全局 random」 |
+| 覆盖层挡不住钢块 | 通关文案「十关全清 · 基地安然无恙」被灰方块截成两段 | 遮罩 alpha 190 透 25%，第 10 关钢块 `(176,184,196)` 透出来是 `(45,47,50)` → 整层提到 248；试过局部加深，但小板边缘会在菜单页留可见矩形 |
 
 ## 已知限制
 
@@ -442,8 +443,8 @@ python baseline.py check      # 行为轨迹是否符合预期（改了数值就
 | 步骤 | 作用 |
 |---|---|
 | `validate_levels.py` | 10 张地图尺寸、基地位置、出生点、连通性、水域割裂 |
-| `pytest -q` | 113 条回归测试 |
-| `mutate_test.py` | 23 条变异，确认测试真能抓错 |
+| `pytest -q` | 115 条回归测试 |
+| `mutate_test.py` | 24 条变异，确认测试真能抓错 |
 | 还原检查 | `git status --porcelain` 确认变异测试没留下脏改动 |
 | `baseline.py check` | 行为指纹比对（仅 ubuntu + 3.12，像素哈希对 SDL 版本敏感） |
 | `smoke_all.py` | 十关各跑 600 帧，卡位事件不得失控 |

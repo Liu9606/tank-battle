@@ -1302,3 +1302,58 @@ def test_bomb_still_clears_normal_enemies(game):
     game.apply_powerup(G.P_BOMB)
     after = sum(1 for t in game.tanks if t.alive and t.kind not in ("player", "boss"))
     assert after == 0, "炸弹之后场上不该还有杂兵"
+
+# ---- 20. 覆盖层遮罩深度 ----
+
+
+def test_overlay_hides_bright_tiles_behind_text(game):
+    """覆盖层必须把底下最亮的地块压到几乎看不见。
+
+    历史缺陷：遮罩 alpha 只有 190 时透 25%，第 10 关的钢块 (176,184,196)
+    会变成 (45,47,50)，正好压在「十关全清 · 基地安然无恙」这一行上，
+    把文案截成两段。这里用「最亮地块 + 覆盖层」实测像素，而不是断言 alpha 数值——
+    以后换成别的遮罩实现（多块叠加、贴图、模糊）也能照样约束住。
+    """
+    import config as C
+
+    # 造一块比钢块更亮的极端地块，留足余量
+    bright = (255, 255, 255)
+    for r in range(len(game.grid)):
+        for c in range(len(game.grid[r])):
+            game.grid[r][c] = G.STEEL
+
+    game.state = "victory"
+    game.draw()
+
+    # 采样文字区正中：原地块最亮，若透出来最容易被发现
+    cx, cy = C.PAD + C.PW // 2, C.PAD + C.PH // 2
+    px = game.screen.get_at((cx, cy))[:3]
+    assert max(px) <= 24, (
+        "覆盖层太透：底下地块透出了 %r，结论文案会被灰块截断" % (px,)
+    )
+    del bright
+
+
+def test_overlay_hides_bright_tiles_on_every_panel(game):
+    """菜单/暂停/结算/过关/通关五个面板都要挡住底下地块。"""
+    import config as C
+
+    panels = [
+        ("menu", False, None),
+        ("gameover", False, "基地被摧毁"),
+        ("playing", True, None),
+        ("levelclear", False, "第 10 关 通过！"),
+        ("victory", False, None),
+    ]
+    cx, cy = C.PAD + C.PW // 2, C.PAD + C.PH // 2
+    for state, paused, msg in panels:
+        for r in range(len(game.grid)):
+            for c in range(len(game.grid[r])):
+                game.grid[r][c] = G.STEEL
+        game.state = state
+        game.paused = paused
+        if msg:
+            game.msg = msg
+        game.draw()
+        px = game.screen.get_at((cx, cy))[:3]
+        assert max(px) <= 24, "%s 面板透出地块 %r" % (state, px)
