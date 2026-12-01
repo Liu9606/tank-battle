@@ -76,21 +76,21 @@
     }
   },
   "seed505_L9": {
-    "hash": "aac47e96014add833c119c4d24e6fe090aff0d92c6c8996ff2be3147ed789487",
-    "pixels": "11f9e92fec477a01baeeb1778229a16b9329a104fdb6ae85caba3bffbf6b090f",
+    "hash": "fb689925f800eb31c5601defdb8e32810e1d061fe3a70883f4d065f8a403a536",
+    "pixels": "c59264625f47815b93a928f98b780e41a0498c5aeb154ce71be94d8224282d6b",
     "summary": {
-      "score": 3740,
+      "score": 5490,
       "level_end": 9,
       "tanks": 4,
-      "dropped": 1,
+      "dropped": 2,
       "picked": 1,
-      "bfs": 73,
+      "bfs": 57,
       "stuck": 0,
       "unstick": 0,
       "spawn_forced": 0,
-      "combo_max": 10,
-      "boss": 0,
-      "sniper": 5,
+      "combo_max": 8,
+      "boss": 1,
+      "sniper": 8,
       "bomber": 0
     }
   }

@@ -70,7 +70,7 @@ class Tank:
         self.dash_timer = 0.0
         self.dash_cd = 0.0
         # 补给站充能累计秒数（只有玩家用，但渲染层无条件读它）
-        self.depot_charge = 0.0
+        self.station_charge = 0.0
 
     @property
     def rect(self):

@@ -34,7 +34,7 @@ import sys
 import pygame
 
 from config import (TILE, COLS, ROWS, PW, PH, PAD, FPS,
-                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT,
+                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT, ARSENAL,
                     SOLID, C_BG, C_ACCENT)
 import levels as L
 import validate_levels as V
@@ -45,7 +45,7 @@ MAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps")
 
 # 地块 → 字符（导出用）。顺序即调色板顺序。
 TILE_CH = [(EMPTY, "."), (BRICK, "#"), (STEEL, "@"), (GRASS, "G"),
-           (BASE, "B"), (WATER, "~"), (ICE, "="), (DEPOT, "D")]
+           (BASE, "B"), (WATER, "~"), (ICE, "="), (DEPOT, "D"), (ARSENAL, "A")]
 CH_TILE = {ch: t for t, ch in TILE_CH}
 
 # 编辑器配色：与游戏内一致，但提高对比度方便分辨（尤其草与空地）
@@ -58,6 +58,7 @@ PALETTE = {
     WATER: ((28, 62, 128), "水面 ~"),
     ICE: ((128, 186, 214), "冰面 ="),
     DEPOT: ((72, 66, 44), "补给 D"),
+    ARSENAL: ((52, 44, 64), "弹药 A"),
 }
 
 BASE_CELL = V.BASE_CELL
@@ -204,14 +205,16 @@ HEADER = '''# -*- coding: utf-8 -*-
 每关 13×13，字符含义见 CH2TILE：
     .  空地      #  砖块（可打穿）    @  钢块（需二级武器）
     G  草丛      B  基地              ~  水面      =  冰面
-    D  补给站（开上去停 1.5 秒给护盾，之后该格冷却）
+    D  补给站（停 1.5 秒给 4 秒护盾）  A  弹药库（停 2.2 秒升到双发）
+    同一关只能有其中一种站桩点：站上去付的时间接近，换的东西不同，
+    混放会让玩家读地图时只能靠颜色猜。
 改地图后必须跑 python validate_levels.py 校验。
 
 本文件由 editor.py --export 生成（源数据在 maps/level_NN.txt）。
 手改这里也能跑，但下次导出会被覆盖；要长期改图请改 maps/ 再用编辑器导出。
 """
 from config import (TILE, ALIGN,
-                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT)
+                    EMPTY, BRICK, STEEL, GRASS, BASE, WATER, ICE, DEPOT, ARSENAL)
 
 
 LEVELS = [
@@ -220,7 +223,7 @@ LEVELS = [
 
 TAIL = '''
 CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
-           "~": WATER, "=": ICE, "D": DEPOT}
+           "~": WATER, "=": ICE, "D": DEPOT, "A": ARSENAL}
 
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
 PLAYER_SPAWN = (3, 12)
@@ -402,15 +405,15 @@ class Editor:
                 elif k == pygame.K_l and (mods & pygame.KMOD_CTRL):
                     self.revert()
                 elif k in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4,
-                           pygame.K_5, pygame.K_6, pygame.K_7, pygame.K_0,
+                           pygame.K_5, pygame.K_6, pygame.K_7, pygame.K_8, pygame.K_0,
                            pygame.K_KP1, pygame.K_KP2, pygame.K_KP3,
                            pygame.K_KP4, pygame.K_KP5, pygame.K_KP6,
-                           pygame.K_KP7, pygame.K_KP0):
+                           pygame.K_KP7, pygame.K_KP8, pygame.K_KP0):
                     n = {pygame.K_1: 1, pygame.K_2: 2, pygame.K_3: 3, pygame.K_4: 4,
-                         pygame.K_5: 5, pygame.K_6: 6, pygame.K_7: 7,
+                         pygame.K_5: 5, pygame.K_6: 6, pygame.K_7: 7, pygame.K_8: 8,
                          pygame.K_KP1: 1, pygame.K_KP2: 2, pygame.K_KP3: 3,
                          pygame.K_KP4: 4, pygame.K_KP5: 5, pygame.K_KP6: 6,
-                         pygame.K_KP7: 7}.get(k)
+                         pygame.K_KP7: 7, pygame.K_KP8: 8}.get(k)
                     pal = [t for t, _ in TILE_CH if t != BASE]
                     self.brush = EMPTY if n is None else pal[min(n - 1, len(pal) - 1)]
         keys = pygame.key.get_pressed()

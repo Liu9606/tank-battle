@@ -198,10 +198,12 @@ MUTATIONS = [
      "spawn_waits_before_forcing"),
     # 第十四轮：补给站。三处「削弱机制但不报错」的变异——都只在特定玩法路径
     # 上表现出来，靠肉眼打一局基本看不出来。
+    # 第十五轮重写了 _tick_station：站桩判定抽成 _station_kind_at/_station_spec，
+    # moved 判定并入 kind is None，所以旧的锚点行不再存在，四条变异同步改锚点。
     ("补给站路过就充能（不需要站桩，机制退化成白送护盾）",
      "physics.py",
-     "        if moved or not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:",
-     "        if not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:",
+     "        kind = None if moved else self._station_kind_at(c, r)",
+     "        kind = self._station_kind_at(c, r)",
      "depot_does_not_charge_while_moving"),
     ("补给站充能后不给护盾（充了个寂寞）",
      "physics.py",
@@ -210,20 +212,21 @@ MUTATIONS = [
      "depot_charges_only_after_full_time"),
     ("补给站不进冷却（原地连点可以无限刷护盾）",
      "physics.py",
-     "            self.depot_cd[(c, r)] = DEPOT_COOLDOWN",
-     "            self.depot_cd[(c, r)] = 0.0",
-     "depot_goes_on_cooldown"),
+     "        self.station_cd[(c, r)] = cooldown",
+     "        self.station_cd[(c, r)] = 0.0",
+     "depot_goes_on_cooldown or depot_recharges_after_cooldown"),
     ("补给站离开后进度不清零（来回蹭两下就充能）",
      "physics.py",
-     "            tank.depot_charge = 0.0\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
-     "            tank.depot_charge = tank.depot_charge\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
+     "        if kind is None or self.station_cd.get((c, r), 0.0) > 0:\n            tank.station_charge = 0.0\n            return",
+     "        if kind is None or self.station_cd.get((c, r), 0.0) > 0:\n            tank.station_charge = tank.station_charge\n            return",
      "depot_resets_when_player_leaves"),
     # 第十四轮补：把补给站从自检机器人的决策里摘掉。这类「机制还在但没人走」
     # 的变异最隐蔽——所有单元测试都绿，只有端到端跑一局才看得出 depots 恒为 0。
+    # 第十五轮改双列表后锚点同步更新（ready_depot/ready_arsenal）。
     ("自检机器人不再去补给站（机制在但没人走那条路）",
      "autopilot.py",
-     "        if ready and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:",
-     "        if False and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:",
+     "        if (want_depot or want_arsenal) and not threats:",
+     "        if False and (want_depot or want_arsenal) and not threats:",
      "autopilot_actually_uses_depot"),
     # 第十四轮补：机器人在无敌人时不再开砖墙。历史上 `_bot_goto` 的开路判断
     # 写在调用方的「有敌人」条件下面，没有敌人时机器人会卡死在砖墙前。
@@ -232,6 +235,17 @@ MUTATIONS = [
      "        if self._brick_ahead(p):\n            self.fire(p)\n            return True",
      "        if False:\n            self.fire(p)\n            return True",
      "bot_opens_brick_while_navigating"),
+    # 第十五轮：弹药库。第二类站桩点，换的是武器而非护盾。
+    ("弹药库站桩不升武器（站了个寂寞）",
+     "physics.py",
+     "            if tank.weapon < ARSENAL_WEAPON_GRANT:",
+     "            if False:",
+     "arsenal_grants_weapon"),
+    ("弹药库不进冷却（原地连站刷武器）",
+     "physics.py",
+     "        self.station_cd[(c, r)] = cooldown",
+     "        self.station_cd[(c, r)] = 0.0",
+     "arsenal_goes_on_cooldown"),
 ]
 
 
@@ -296,12 +310,11 @@ def main():
     killed = 0
     for desc, status, tail in results:
         mark = {"KILLED": "[抓到]", "MISSED": "[漏掉]", "SKIP": "[跳过]"}[status]
-        print("%-7s %s\n        %s" % (mark, desc, tail))
+        print("%-8s %s" % (mark, desc))
         if status == "KILLED":
             killed += 1
-    valid = sum(1 for _, s, _ in results if s != "SKIP")
-    print("\n有效性：%d/%d 个变异被测试抓住" % (killed, valid))
-    return 0 if killed == valid and valid > 0 else 1
+    print("\n有效性：%d/%d 个变异被测试抓住" % (killed, len(results)))
+    return 0 if killed == len(results) else 1
 
 
 if __name__ == "__main__":

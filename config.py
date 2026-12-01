@@ -22,7 +22,8 @@ FPS = 60
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
 WATER, ICE = 5, 6
 DEPOT = 7
-# 挡坦克的：水也不可越过（子弹能飞过水面）；补给站可以开上去
+ARSENAL = 8
+# 挡坦克的：水也不可越过（子弹能飞过水面）；补给站与弹药库可以开上去
 SOLID = (BRICK, STEEL, BASE, WATER)
 # 永久硬阻挡：钢块打不穿、基地不能压、水坦克过不去
 HARD = (STEEL, BASE, WATER)
@@ -52,6 +53,9 @@ C_ICE_HI    = (208, 240, 252)
 C_DEPOT     = (72, 66, 44)
 C_DEPOT_HI  = (255, 214, 96)
 C_DEPOT_LO  = (120, 96, 40)
+C_ARSENAL     = (52, 44, 64)
+C_ARSENAL_HI  = (188, 156, 255)
+C_ARSENAL_LO  = (92, 78, 132)
 C_BASE      = (232, 196, 64)
 C_PLAYER    = (220, 208, 76)
 C_PLAYER_2  = (248, 236, 132)
@@ -175,6 +179,12 @@ GRASS_REVEAL_FIRE = 1.2           # 在草里开火会暴露自己这么多秒
 DEPOT_CHARGE_TIME = 1.5           # 站桩充能所需时间
 DEPOT_SHIELD_TIME = 4.0           # 充能成功给的护盾时长
 DEPOT_COOLDOWN = 12.0             # 同一格再次可用前的冷却
+
+# 弹药库：和补给站同一套站桩机制，但换的是武器等级（而不是护盾）。
+# 两者不会出现在同一张图上——「站桩换什么」要能一眼分清，否则读地图时只能猜。
+ARSENAL_CHARGE_TIME = 2.2         # 比补给站更久：双发是进攻性收益，该更贵
+ARSENAL_WEAPON_GRANT = 2          # 站桩结束直接把武器拉到 2 级（双发+破钢块）
+ARSENAL_COOLDOWN = 20.0           # 冷却比补给站长，避免反复刷武器
 
 # --- 玩家 ---
 PLAYER_SHIELD = 3.0               # 复活无敌时长

@@ -10,10 +10,11 @@ COLS, ROWS = 13, 13
 EMPTY, BRICK, STEEL, GRASS, BASE = 0, 1, 2, 3, 4
 WATER, ICE = 5, 6
 DEPOT = 7
-SOLID = (BRICK, STEEL, BASE, WATER)   # 挡坦克（补给站不挡，要能开上去）
+ARSENAL = 8
+SOLID = (BRICK, STEEL, BASE, WATER)   # 挡坦克（补给站/弹药库不挡，要能开上去）
 HARD = (STEEL, BASE, WATER)           # 不可打穿，连通性硬阻挡
 CH2TILE = {".": EMPTY, "#": BRICK, "@": STEEL, "G": GRASS, "B": BASE,
-           "~": WATER, "=": ICE, "D": DEPOT}
+           "~": WATER, "=": ICE, "D": DEPOT, "A": ARSENAL}
 PLAYER_SPAWN = (3, 12)
 BASE_CELL = (6, 12)
 ENEMY_SPAWNS = [(0, 0), (6, 0), (12, 0)]
@@ -101,6 +102,16 @@ def main():
         for cell in depots:
             if cell not in area:
                 problems.append("补给站 %r 玩家到不了" % (cell,))
+        # 两种站桩点不能同时出现：站上去付的时间一样，换的东西不一样，
+        # 同一张图里混放会让玩家读地图时只能靠颜色猜。
+        arsenals = [(c, r) for r, row in enumerate(grid)
+                    for c, t in enumerate(row) if t == ARSENAL]
+        for cell in arsenals:
+            if cell not in area:
+                problems.append("弹药库 %r 玩家到不了" % (cell,))
+        if depots and arsenals:
+            problems.append("同一关同时有补给站 %r 与弹药库 %r，二选一"
+                            % (depots, arsenals))
         total_water += water
         total_ice += ice
         if water and len(area) < COLS * ROWS * 0.55:
@@ -112,10 +123,10 @@ def main():
                 counts[t] = counts.get(t, 0) + 1
 
         status = "OK" if not problems else "FAIL"
-        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 水=%2d 冰=%2d 补给=%d 空=%3d"
+        print("关卡%2d [%s] 砖=%2d 钢=%2d 草=%2d 水=%2d 冰=%2d 补给=%d 弹药=%d 空=%3d"
               % (i, status, counts.get(BRICK, 0), counts.get(STEEL, 0),
                  counts.get(GRASS, 0), counts.get(WATER, 0), counts.get(ICE, 0),
-                 counts.get(DEPOT, 0), counts.get(EMPTY, 0)))
+                 counts.get(DEPOT, 0), counts.get(ARSENAL, 0), counts.get(EMPTY, 0)))
         for p in problems:
             print("        - %s" % p)
         if problems:

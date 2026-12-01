@@ -173,9 +173,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self._carry_weapon = 0
         self.combo = 0
         self.combo_timer = 0.0
-        # 补给站累计使用次数：depot_used 每关归零，遥测里看不到整局的量，
+        # 补给站累计使用次数：station_used 每关归零，遥测里看不到整局的量，
         # 而「机器人到底用了几次补给站」只能靠整局累加判断。
-        self.depot_total = 0
+        self.station_total = 0
         self.load_level(0)
 
     def load_level(self, idx):
@@ -202,7 +202,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         """清空实体与所有「本关专属」的计数器。
 
         这些字段全是「进关时必须归零」的，漏一个就会出现跨关串味
-        （历史上漏过 _keep_weapon 与 depot_cd，表现是复活掉级和补给站不进冷却）。
+        （历史上漏过 _keep_weapon 与 station_cd，表现是复活掉级和补给站不进冷却）。
         """
         self.tanks = []
         self.bullets = []
@@ -228,9 +228,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.spawn_wait = 0.0
         self.spawn_pts_i = 0
         self.spawn_role_i = 0
-        # 补给站：格子 -> 剩余冷却秒数；depot_used 只用于遥测
-        self.depot_cd = {}
-        self.depot_used = 0
+        # 补给站：格子 -> 剩余冷却秒数；station_used 只用于遥测
+        self.station_cd = {}
+        self.station_used = 0
         self.msg = "第 %d 关" % (idx + 1)
         self.msg_timer = MSG_LEVEL_TIME
         self.level_done_timer = 0.0
@@ -288,8 +288,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
 
         self._tick_player(dt, k)
         self._tick_tank_timers(dt)
-        self._tick_depot_cooldowns(dt)
-        self._tick_depot(self.player, dt)
+        self._tick_station_cooldowns(dt)
+        self._tick_station(self.player, dt)
         self._tick_enemies(dt, k)
         self._tick_world(dt, k)
 
@@ -603,7 +603,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                 print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
                       "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d "
                       "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d "
-                      "depots=%d depot_total=%d"
+                      "depots=%d station_total=%d"
                       % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
                          self.steel_breaks,
                          self.player.weapon if self.player else -1,
@@ -611,7 +611,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                          self.stuck_events, self.unstick_count, self.spawn_events,
                          self.max_combo, self.boss_killed,
                          self.sniper_shots, self.bomber_expl,
-                         self.depot_used, getattr(self, "depot_total", 0)))
+                         self.station_used, getattr(self, "station_total", 0)))
                 self.running = False
         pygame.quit()
 

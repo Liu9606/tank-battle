@@ -1750,12 +1750,12 @@ def test_game_over_stops_music(game):
 def _put_player_on(game, col, row):
     p = game.player
     p.x, p.y = G.cell_xy(col, row)
-    p.depot_charge = 0.0
-    p._depot_prev = (p.x, p.y)   # 假装上一帧就站这儿，第一次调用不算"移动"
+    p.station_charge = 0.0
+    p._station_prev = (p.x, p.y)   # 假装上一帧就站这儿，第一次调用不算"移动"
     return p
 
 
-def _find_depot(game):
+def _find_station(game):
     for r in range(C.ROWS):
         for c in range(C.COLS):
             if game.grid[r][c] == C.DEPOT:
@@ -1763,16 +1763,46 @@ def _find_depot(game):
     return None
 
 
-def test_every_level_has_a_depot(game):
-    """每关都得有补给站，否则这个机制在高关卡等于不存在。"""
+def _find_station(game):
+    """找当前关的站桩点（补给站或弹药库）。"""
+    for r in range(C.ROWS):
+        for c in range(C.COLS):
+            if game.grid[r][c] in (C.DEPOT, C.ARSENAL):
+                return (c, r)
+    return None
+
+
+def test_every_level_has_a_station(game):
+    """每关都得有站桩点（补给站或弹药库），否则机制在高关卡等于不存在。"""
     for idx in range(len(G.LEVELS)):
         game.load_level(idx)
-        assert _find_depot(game) is not None, "第 %d 关没有补给站" % (idx + 1)
+        assert _find_station(game) is not None, "第 %d 关没有站桩点" % (idx + 1)
+
+
+def test_depot_and_arsenal_never_share_a_level(game):
+    """同一关只能有一种站桩点，两种混放让玩家读地图时只能靠颜色猜。"""
+    for idx in range(len(G.LEVELS)):
+        game.load_level(idx)
+        kinds = set()
+        for r in range(C.ROWS):
+            for c in range(C.COLS):
+                if game.grid[r][c] in (C.DEPOT, C.ARSENAL):
+                    kinds.add(game.grid[r][c])
+        assert len(kinds) <= 1, "第 %d 关同时有 %s" % (idx + 1, kinds)
+    # 且两种都要真实出现（都出现了才说明换装逻辑不是摆设）
+    seen = set()
+    for idx in range(len(G.LEVELS)):
+        game.load_level(idx)
+        for r in range(C.ROWS):
+            for c in range(C.COLS):
+                if game.grid[r][c] in (C.DEPOT, C.ARSENAL):
+                    seen.add(game.grid[r][c])
+    assert seen == {C.DEPOT, C.ARSENAL}, "站桩点种类不全：%s" % seen
 
 
 def test_depot_is_driveable_but_blocks_bullets(game):
     """补给站必须能开上去（不在 SOLID 里）但子弹打不穿（不在 BULLET_BLOCK 里）。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     game.grid = [[C.EMPTY] * C.COLS for _ in range(C.ROWS)]
     game.grid[cell[1]][cell[0]] = C.DEPOT
     p = _put_player_on(game, cell[0], cell[1])
@@ -1783,79 +1813,79 @@ def test_depot_is_driveable_but_blocks_bullets(game):
 
 def test_depot_charges_only_after_full_time(game):
     """站满 DEPOT_CHARGE_TIME 才给护盾，差一帧都不行。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     p.shield = 0.0
     dt = 1.0 / C.FPS
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) - 3):
-        game._tick_depot(p, dt)
+        game._tick_station(p, dt)
     assert p.shield == 0.0, "没充够时间就发护盾"
     for _ in range(10):
-        game._tick_depot(p, dt)
+        game._tick_station(p, dt)
     assert p.shield > 0.0, "充能满了却没发护盾"
     assert p.shield == pytest.approx(C.DEPOT_SHIELD_TIME, abs=0.2)
 
 
 def test_depot_goes_on_cooldown_after_use(game):
     """充能后该格必须进冷却，冷却内再站也不给——否则找到一个点站着就无敌了。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     dt = 1.0 / C.FPS
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
-        game._tick_depot(p, dt)
-    assert game.depot_cd.get(cell, 0.0) > 0.0
+        game._tick_station(p, dt)
+    assert game.station_cd.get(cell, 0.0) > 0.0
     p.shield = 0.0
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 30):
-        game._tick_depot(p, dt)
+        game._tick_station(p, dt)
     assert p.shield == 0.0, "冷却期内又充上护盾了"
 
 
 def test_depot_recharges_after_cooldown_expires(game):
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     dt = 1.0 / C.FPS
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
-        game._tick_depot(p, dt)
-    while game.depot_cd.get(cell, 0.0) > 0:
-        game._tick_depot_cooldowns(dt)
+        game._tick_station(p, dt)
+    while game.station_cd.get(cell, 0.0) > 0:
+        game._tick_station_cooldowns(dt)
     p.shield = 0.0
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
-        game._tick_depot(p, dt)
+        game._tick_station(p, dt)
     assert p.shield > 0.0, "冷却结束后补给站失效"
 
 
 def test_depot_resets_when_player_leaves(game):
     """中途开走，进度必须清零，不能回来接着充。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     dt = 1.0 / C.FPS
     for _ in range(20):
-        game._tick_depot(p, dt)
-    assert p.depot_charge > 0.0
+        game._tick_station(p, dt)
+    assert p.station_charge > 0.0
     p.x, p.y = G.cell_xy(0, C.ROWS - 1)
-    game._tick_depot(p, dt)
-    assert p.depot_charge == 0.0, "离开后进度没清"
+    game._tick_station(p, dt)
+    assert p.station_charge == 0.0, "离开后进度没清"
 
 
 def test_depot_does_not_charge_while_moving(game):
     """滑过补给站不算站着，否则冰面惯性顺路就把护盾捡了。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     dt = 1.0 / C.FPS
     for _ in range(10):
         p.x += 1.5              # 一边充一边挪
-        game._tick_depot(p, dt)
-    assert p.depot_charge == 0.0, "移动中也在充能"
+        game._tick_station(p, dt)
+    assert p.station_charge == 0.0, "移动中也在充能"
 
 
 def test_depot_charge_resets_on_respawn(game):
     """玩家死亡复活后不该继承上一具身体的充能进度。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
-    p.depot_charge = 1.2
+    p.station_charge = 1.2
     game.kill_tank(p)
     game.spawn_player()
-    assert game.player.depot_charge == 0.0
+    assert game.player.station_charge == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -1864,36 +1894,36 @@ def test_depot_charge_resets_on_respawn(game):
 # ---------------------------------------------------------------------------
 def test_autopilot_actually_uses_depot(game):
     """自检机器人必须真的会去补给站充能（否则遥测 depots 永远是 0）。"""
-    cell = _find_depot(game)
+    cell = _find_station(game)
     # 把玩家放在补给站旁边两格，清空敌人并锁住出兵，制造一个安全的空闲窗口
     _put_player_on(game, max(0, cell[0] - 2), cell[1])
     game.pending_spawns = 5          # 非零 → 不会判定过关
     game.spawn_timer = 999.0
     game.boss_timer = 0.0
-    before = getattr(game, "depot_total", 0)
+    before = getattr(game, "station_total", 0)
     for _ in range(int(C.FPS * 8)):
         game.tanks = [t for t in game.tanks if t.kind == "player"]
         game.pending_spawns = 5
         game.spawn_timer = 999.0
         game._smoke_input()
         game.update(1.0 / C.FPS)
-        if getattr(game, "depot_total", 0) > before:
+        if getattr(game, "station_total", 0) > before:
             break
-    assert getattr(game, "depot_total", 0) > before, "自检机器人 8 秒内没有去补给站充能"
+    assert getattr(game, "station_total", 0) > before, "自检机器人 8 秒内没有去补给站充能"
 
 
 def test_depot_total_counts_across_levels(game):
-    """depot_total 是整局累计，depot_used 每关归零——遥测要看前者。"""
-    cell = _find_depot(game)
+    """station_total 是整局累计，station_used 每关归零——遥测要看前者。"""
+    cell = _find_station(game)
     p = _put_player_on(game, cell[0], cell[1])
     dt = 1.0 / C.FPS
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 5):
-        game._tick_depot(p, dt)
-    assert game.depot_used == 1
-    assert game.depot_total == 1
+        game._tick_station(p, dt)
+    assert game.station_used == 1
+    assert game.station_total == 1
     game.load_level(1)               # 换关：per-level 的归零，整局的累加
-    assert game.depot_used == 0
-    assert game.depot_total == 1
+    assert game.station_used == 0
+    assert game.station_total == 1
 
 
 def test_bot_opens_brick_while_navigating(game):
@@ -1902,7 +1932,7 @@ def test_bot_opens_brick_while_navigating(game):
     历史上 `_bot_goto` 只在「场上有敌人」时才开路，于是没有敌人时机器人走到
     砖墙前就一动不动（去补给站的路上必被基地旁那道砖墙拦死）。
     """
-    cell = _find_depot(game)
+    cell = _find_station(game)
     p = _put_player_on(game, max(0, cell[0] - 3), cell[1])
     game.tanks = [p]
     game.pending_spawns = 5
@@ -1925,3 +1955,72 @@ def test_bot_opens_brick_while_navigating(game):
 
 def pcell_row(t):
     return max(0, min(C.ROWS - 1, int(t.cy) // C.TILE))
+
+
+def test_arsenal_grants_weapon_after_full_time(game):
+    """站满 ARSENAL_CHARGE_TIME 才升武器，差一帧都不行。"""
+    game.load_level(1)                   # 第 2 关是弹药库
+    cell = _find_station(game)
+    assert game.grid[cell[1]][cell[0]] == C.ARSENAL
+    p = _put_player_on(game, cell[0], cell[1])
+    p.weapon = 0
+    p.shield = 0.0
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.ARSENAL_CHARGE_TIME * C.FPS) - 3):
+        game._tick_station(p, dt)
+    assert p.weapon == 0, "没站够时间就给武器"
+    for _ in range(10):
+        game._tick_station(p, dt)
+    assert p.weapon == C.ARSENAL_WEAPON_GRANT, "站够了却没给武器"
+
+
+def test_arsenal_weapon_survives_respawn(game):
+    """弹药库给的武器进死亡掉级链：复活拿到的是掉一级后的值。
+
+    「死亡掉一级」是全局规则（combat.kill_tank），弹药库不该绕过它——
+    否则站一次桩就能顶着双发无限送死，站桩成本就没了。要验证的是
+    「武器确实被记录到了死亡继承链里」（复活是 1 不是 0），而不是「免疫掉级」。
+    """
+    game.load_level(1)
+    cell = _find_station(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    p.weapon = 0
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.ARSENAL_CHARGE_TIME * C.FPS) + 10):
+        game._tick_station(p, dt)
+    assert p.weapon == C.ARSENAL_WEAPON_GRANT
+    assert game._keep_weapon == C.ARSENAL_WEAPON_GRANT
+    game.kill_tank(p)
+    game.spawn_player()
+    assert game.player.weapon == C.ARSENAL_WEAPON_GRANT - 1, (
+        "复活后应拿掉一级的武器（进了死亡继承链），而不是免疫掉级")
+
+
+def test_arsenal_goes_on_cooldown(game):
+    """弹药库用完要进冷却，原地连站不能反复刷武器。"""
+    game.load_level(1)
+    cell = _find_station(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    p.weapon = 0
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.ARSENAL_CHARGE_TIME * C.FPS) + 10):
+        game._tick_station(p, dt)
+    assert game.station_cd.get(cell, 0.0) > 0.0, "弹药库没进冷却"
+    p.weapon = 0                          # 手动降回去再站一次
+    for _ in range(int(C.ARSENAL_CHARGE_TIME * C.FPS) + 10):
+        game._tick_station(p, dt)
+    assert p.weapon == 0, "冷却期内还能再兑换"
+
+
+def test_arsenal_pays_off_when_already_maxed(game):
+    """武器已满级时站弹药库换成 +400 分，否则后期它就是个摆设。"""
+    game.load_level(1)
+    cell = _find_station(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    p.weapon = C.MAX_WEAPON
+    score0 = game.score
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.ARSENAL_CHARGE_TIME * C.FPS) + 10):
+        game._tick_station(p, dt)
+    assert game.score == score0 + 400, "满级时站弹药库没有换成加分"
+    assert game.station_cd.get(cell, 0.0) > 0.0, "加分兑换也要进冷却"

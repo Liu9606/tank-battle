@@ -71,13 +71,21 @@ class AutopilotMixin:
                 self._bot_goto(p, pcell, goal)
                 return
 
-        # 4.5) 补给站：没有基地威胁、护盾又不够时，先去站桩充 4 秒护盾。
+        # 4.5) 站桩点：没有基地威胁时先去站一站。
         #      必须先于「主动清场」，否则场上有敌人就永远轮不到它（实测放最后
         #      9000 帧 depots=0）。闸门用「基地告警为空」而不是「场上无敌人」：
         #      后者太严，一局里几乎不存在；前者表示敌人还在上半场游荡，来得及。
-        ready = [(c, r) for r in range(ROWS) for c in range(COLS)
-                 if self.grid[r][c] == DEPOT and self.depot_cd.get((c, r), 0.0) <= 0]
-        if ready and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:
+        #      补给站（DEPOT）换护盾，弹药库（ARSENAL）换武器，两者不会同图出现。
+        ready_depot = [(c, r) for r in range(ROWS) for c in range(COLS)
+                       if self.grid[r][c] == DEPOT
+                       and self.station_cd.get((c, r), 0.0) <= 0]
+        ready_arsenal = [(c, r) for r in range(ROWS) for c in range(COLS)
+                         if self.grid[r][c] == ARSENAL
+                         and self.station_cd.get((c, r), 0.0) <= 0]
+        want_depot = bool(ready_depot) and p.shield < DEPOT_SHIELD_TIME - 0.5
+        want_arsenal = bool(ready_arsenal) and p.weapon < MAX_WEAPON
+        if (want_depot or want_arsenal) and not threats:
+            ready = ready_arsenal if want_arsenal else ready_depot
             cell = min(ready,
                        key=lambda z: abs(z[0] - pcell[0]) + abs(z[1] - pcell[1]))
             dcx = cell[0] * TILE + TILE / 2
@@ -85,7 +93,7 @@ class AutopilotMixin:
             if not any(abs(e.cx - dcx) + abs(e.cy - dcy) < TILE * 4.5
                        for e in enemies):
                 if pcell in ready:
-                    return              # 站在可用补给站上：这一帧别动，等累计
+                    return              # 站在可用站桩点上：这一帧别动，等累计
                 if self._bot_goto(p, pcell, cell):
                     return
 

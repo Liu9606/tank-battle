@@ -48,7 +48,7 @@ def main():
     # 1) 不到时间不该给护盾
     frames_short = int(C.DEPOT_CHARGE_TIME * C.FPS) - 5
     for _ in range(frames_short):
-        g._tick_depot(p, DT)
+        g._tick_station(p, DT)
     if p.shield > 0:
         fail.append("充能未满就给了护盾（%.2f 秒时就触发）" % (frames_short * DT,))
     else:
@@ -57,31 +57,31 @@ def main():
 
     # 2) 补满时间后必须给护盾
     for _ in range(20):
-        g._tick_depot(p, DT)
+        g._tick_station(p, DT)
     if p.shield <= 0:
         fail.append("充能满了却没给护盾")
     else:
         print("[OK] 充能完成，护盾 = %.2f 秒" % p.shield)
 
     # 3) 该格必须进冷却，冷却期内不能重复充
-    if g.depot_cd.get(cell, 0.0) <= 0:
+    if g.station_cd.get(cell, 0.0) <= 0:
         fail.append("充能后该格没进冷却")
     else:
-        print("[OK] 该格冷却 = %.1f 秒" % g.depot_cd[cell])
+        print("[OK] 该格冷却 = %.1f 秒" % g.station_cd[cell])
     p.shield = 0.0
-    p.depot_charge = 0.0
+    p.station_charge = 0.0
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 30):
-        g._tick_depot(p, DT)
+        g._tick_station(p, DT)
     if p.shield > 0:
         fail.append("冷却期内居然能再次充能")
     else:
         print("[OK] 冷却期内重复站桩不会给护盾")
 
     # 4) 冷却走完后可以再用
-    while g.depot_cd.get(cell, 0.0) > 0:
-        g._tick_depot_cooldowns(DT)
+    while g.station_cd.get(cell, 0.0) > 0:
+        g._tick_station_cooldowns(DT)
     for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 10):
-        g._tick_depot(p, DT)
+        g._tick_station(p, DT)
     if p.shield <= 0:
         fail.append("冷却结束后充能失效")
     else:
@@ -89,18 +89,18 @@ def main():
 
     # 5) 离开格子进度归零
     p.x, p.y = G.cell_xy(0, C.ROWS - 1)
-    p.depot_charge = 0.9
-    g._tick_depot(p, DT)
-    if p.depot_charge != 0.0:
+    p.station_charge = 0.9
+    g._tick_station(p, DT)
+    if p.station_charge != 0.0:
         fail.append("离开补给站后充能进度没清零")
     else:
         print("[OK] 离开补给站后进度归零")
 
     # 6) 遥测计数
-    if g.depot_used < 2:
-        fail.append("depot_used 计数不对：%d" % g.depot_used)
+    if g.station_used < 2:
+        fail.append("station_used 计数不对：%d" % g.station_used)
     else:
-        print("[OK] depot_used = %d" % g.depot_used)
+        print("[OK] station_used = %d" % g.station_used)
 
     for f in fail:
         print("[FAIL] %s" % f)

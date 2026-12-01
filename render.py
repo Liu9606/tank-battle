@@ -126,34 +126,49 @@ class RenderMixin(HudMixin):
                     pygame.draw.line(s, C_ICE_HI, (x + 4, y + TILE - 5), (x + TILE - 5, y + 4), 2)
                     pygame.draw.line(s, (96, 148, 178), (x + 9, y + TILE - 3), (x + TILE - 3, y + 9), 1)
                 elif t == DEPOT:
-                    self.draw_depot(s, x, y, c, r)
+                    self.draw_station(s, x, y, c, r, DEPOT)
+                elif t == ARSENAL:
+                    self.draw_station(s, x, y, c, r, ARSENAL)
                 elif t == BASE:
                     self.draw_base(s, x, y)
 
-    def draw_depot(self, s, x, y, col, row):
-        """补给站：冷却中画成暗格，可用时黄框 + 中心闪电。
+    def draw_station(self, s, x, y, col, row, kind):
+        """站桩点：冷却中画成暗格，可用时描边 + 中心标记。
 
-        充能进度画成格子四边由下往上长的黄条——放在格内而不是另开 HUD，
-        是因为玩家盯着自己脚下，视线不该被拉到侧栏去。
+        两种站的标记必须一眼分清：补给站是黄色闪电（换护盾），弹药库是紫色
+        双发符号（换武器）。玩家读地图时就该知道站上去付 2 秒能换到什么，
+        而不是走过去才发现。
         """
-        cd = self.depot_cd.get((col, row), 0.0)
-        pygame.draw.rect(s, C_DEPOT, (x, y, TILE, TILE))
+        if kind == ARSENAL:
+            bg, hi, lo, idle = C_ARSENAL, C_ARSENAL_HI, C_ARSENAL_LO, (44, 38, 54)
+            charge_time = ARSENAL_CHARGE_TIME
+        else:
+            bg, hi, lo, idle = C_DEPOT, C_DEPOT_HI, C_DEPOT_LO, (52, 50, 40)
+            charge_time = DEPOT_CHARGE_TIME
+        cd = self.station_cd.get((col, row), 0.0)
+        pygame.draw.rect(s, bg, (x, y, TILE, TILE))
         if cd > 0:
-            pygame.draw.rect(s, (52, 50, 40), (x, y, TILE, TILE), 2)
+            pygame.draw.rect(s, idle, (x, y, TILE, TILE), 2)
             return
-        pygame.draw.rect(s, C_DEPOT_LO, (x, y, TILE, TILE), 2)
-        # 闪电标记
-        pts = [(x + 17, y + 6), (x + 11, y + 17), (x + 15, y + 17),
-               (x + 13, y + 26), (x + 21, y + 14), (x + 16, y + 14)]
-        pygame.draw.polygon(s, C_DEPOT_HI, pts)
+        pygame.draw.rect(s, lo, (x, y, TILE, TILE), 2)
+        if kind == ARSENAL:
+            # 双发符号：两根短竖条 + 中间的弹链横线
+            pygame.draw.rect(s, hi, (x + 9, y + 9, 4, 14))
+            pygame.draw.rect(s, hi, (x + 19, y + 9, 4, 14))
+            pygame.draw.rect(s, hi, (x + 9, y + 14, 14, 3))
+        else:
+            # 闪电
+            pts = [(x + 17, y + 6), (x + 11, y + 17), (x + 15, y + 17),
+                   (x + 13, y + 26), (x + 21, y + 14), (x + 16, y + 14)]
+            pygame.draw.polygon(s, hi, pts)
         # 充能进度画在格子顶边的 3px 条上，不从底部往上长：
         # 坦克是 26px、格子 32px，玩家站上去正好把格心挡住，
         # 底部往上长的条会被自己的车体遮掉大半（截图实测只看得到黄框）。
         # 顶边这条在坦克上沿之外，任何朝向都不会被挡。
-        p = getattr(self.player, "depot_charge", 0.0)
+        p = getattr(self.player, "station_charge", 0.0)
         if p > 0:
-            w = int((TILE - 4) * min(1.0, p / DEPOT_CHARGE_TIME))
-            pygame.draw.rect(s, C_DEPOT_HI, (x + 2, y + 1, TILE - 4, 3))
+            w = int((TILE - 4) * min(1.0, p / charge_time))
+            pygame.draw.rect(s, hi, (x + 2, y + 1, TILE - 4, 3))
             pygame.draw.rect(s, (24, 22, 16), (x + 2 + w, y + 1, TILE - 4 - w, 3))
 
     def draw_base(self, s, x, y):

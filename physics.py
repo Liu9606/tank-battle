@@ -237,38 +237,70 @@ class PhysicsMixin:
     def _cell_at(self, tank):
         return (int(tank.cx) // TILE, int(tank.cy) // TILE)
 
-    def _tick_depot(self, tank, dt):
-        """补给站：站上去不动、累计 DEPOT_CHARGE_TIME 秒后给护盾，该格进入冷却。
+    # 站桩点：格子类型 -> (充能时长, 冷却时长)。两种站共用一套「站着不动才累计」
+    # 的判定，但换的东西不同——补给站换护盾（防守收益），弹药库换武器（进攻收益）。
+    def _station_spec(self, kind):
+        if kind == ARSENAL:
+            return ARSENAL_CHARGE_TIME, ARSENAL_COOLDOWN
+        return DEPOT_CHARGE_TIME, DEPOT_COOLDOWN
 
-        为什么要求「站着不动」而不是「路过就充」：路过给护盾等于凭移动顺手拿，
+    def _station_kind_at(self, c, r):
+        """返回该格是哪种站桩点，不是就返回 None。"""
+        if not (0 <= c < COLS and 0 <= r < ROWS):
+            return None
+        t = self.grid[r][c]
+        return t if t in (DEPOT, ARSENAL) else None
+
+    def _tick_station(self, tank, dt):
+        """站桩点：站上去不动、累计够时间就兑换，该格进入冷却。
+
+        为什么要求「站着不动」而不是「路过就给」：路过给等于凭移动顺手拿，
         玩家不会为它改变路线；要求站桩才把「要不要冒险停在这」变成一次决策。
         移动与否用「上一帧位置有没有变」判断，不读按键——这样冰面惯性滑过去
-        也算移动，不会出现滑过补给站顺带充能。
+        也算移动，不会出现滑过站桩点顺带兑换。
         """
         if tank is None or not tank.alive:
             return
-        prev = getattr(tank, "_depot_prev", None)
-        tank._depot_prev = (tank.x, tank.y)
+        prev = getattr(tank, "_station_prev", None)
+        tank._station_prev = (tank.x, tank.y)
         moved = prev is not None and (abs(tank.x - prev[0]) + abs(tank.y - prev[1])) > 0.3
         c, r = self._cell_at(tank)
-        if moved or not (0 <= c < COLS and 0 <= r < ROWS) or self.grid[r][c] != DEPOT:
-            tank.depot_charge = 0.0
+        kind = None if moved else self._station_kind_at(c, r)
+        if kind is None or self.station_cd.get((c, r), 0.0) > 0:
+            tank.station_charge = 0.0
             return
-        if self.depot_cd.get((c, r), 0.0) > 0:
-            tank.depot_charge = 0.0
+        charge_time, cooldown = self._station_spec(kind)
+        tank.station_charge += dt
+        if tank.station_charge < charge_time:
             return
-        tank.depot_charge += dt
-        if tank.depot_charge >= DEPOT_CHARGE_TIME:
-            tank.depot_charge = 0.0
+        tank.station_charge = 0.0
+        self.station_cd[(c, r)] = cooldown
+        self.station_used += 1
+        self.station_total = getattr(self, "station_total", 0) + 1
+        if kind == ARSENAL:
+            # 弹药库直接拉到目标等级，而不是 +1：站桩已经付了时间成本，
+            # 再要求连站两次才能用双发会让这个点多数时候不值得去。
+            if tank.weapon < ARSENAL_WEAPON_GRANT:
+                tank.weapon = min(MAX_WEAPON, ARSENAL_WEAPON_GRANT)
+                tank.cool_max = PLAYER_COOL_FAST
+                # 本关内复活要保留，否则一死就白站了；
+                # 跨关携带也要同步，否则下一关直接掉回旧值
+                self._keep_weapon = tank.weapon
+                self._carry_weapon = tank.weapon
+                self.add_float(tank.cx, tank.cy - 26, "弹药", C_ARSENAL_HI)
+                self.sfx.play("steel")
+            else:
+                # 已经满级：换成分数，否则后期弹药库就是个纯摆设
+                self.score += 400
+                self.add_float(tank.cx, tank.cy - 26, "+400", C_ARSENAL_HI)
+                self.sfx.play("pick")
+        else:
             tank.shield = max(tank.shield, DEPOT_SHIELD_TIME)
-            self.depot_cd[(c, r)] = DEPOT_COOLDOWN
-            self.depot_used += 1
-            self.depot_total = getattr(self, "depot_total", 0) + 1
             self.add_float(tank.cx, tank.cy - 26, "充能", C_DEPOT_HI)
             self.sfx.play("pick")
 
-    def _tick_depot_cooldowns(self, dt):
-        for key in list(self.depot_cd):
-            self.depot_cd[key] -= dt
-            if self.depot_cd[key] <= 0:
-                del self.depot_cd[key]
+    def _tick_station_cooldowns(self, dt):
+        for key in list(self.station_cd):
+            self.station_cd[key] -= dt
+            if self.station_cd[key] <= 0:
+                del self.station_cd[key]
