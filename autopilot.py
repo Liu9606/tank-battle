@@ -71,6 +71,24 @@ class AutopilotMixin:
                 self._bot_goto(p, pcell, goal)
                 return
 
+        # 4.5) 补给站：没有基地威胁、护盾又不够时，先去站桩充 4 秒护盾。
+        #      必须先于「主动清场」，否则场上有敌人就永远轮不到它（实测放最后
+        #      9000 帧 depots=0）。闸门用「基地告警为空」而不是「场上无敌人」：
+        #      后者太严，一局里几乎不存在；前者表示敌人还在上半场游荡，来得及。
+        ready = [(c, r) for r in range(ROWS) for c in range(COLS)
+                 if self.grid[r][c] == DEPOT and self.depot_cd.get((c, r), 0.0) <= 0]
+        if ready and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:
+            cell = min(ready,
+                       key=lambda z: abs(z[0] - pcell[0]) + abs(z[1] - pcell[1]))
+            dcx = cell[0] * TILE + TILE / 2
+            dcy = cell[1] * TILE + TILE / 2
+            if not any(abs(e.cx - dcx) + abs(e.cy - dcy) < TILE * 4.5
+                       for e in enemies):
+                if pcell in ready:
+                    return              # 站在可用补给站上：这一帧别动，等累计
+                if self._bot_goto(p, pcell, cell):
+                    return
+
         # 5) 主动清场：有压力时杀离基地最近的，无压力时杀最近的。
         #    纯蹲守挡不住多路进攻，必须出去把敌人杀在半路。
         if enemies:
@@ -110,6 +128,13 @@ class AutopilotMixin:
             self.set_dir(p, want)
             self.move(p, 1.0)
             return True
-        # 被挡住：清路径，下一帧重算
+        # 被砖墙挡住：BFS 认为砖块可通行（玩家本来就能打通），但 move() 过不去。
+        # 主循环第 2 步只在「场上有敌人」时才会开路，于是没有敌人时机器人会卡在
+        # 砖墙前一动不动——既不走也不打砖（实测去补给站的路上被基地旁边那道砖墙
+        # 拦死，charge 永远是 0）。这里独立判断一次，不再依赖外面有没有敌人。
+        if self._brick_ahead(p):
+            self.fire(p)
+            return True
+        # 被别的东西挡住：清路径，下一帧重算
         self._bot_path = []
         return False

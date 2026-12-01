@@ -1856,3 +1856,72 @@ def test_depot_charge_resets_on_respawn(game):
     game.kill_tank(p)
     game.spawn_player()
     assert game.player.depot_charge == 0.0
+
+
+# ---------------------------------------------------------------------------
+# 25. 自检机器人 × 补给站：机制写了但没人用，等于没测到
+#     `depots` 一直是 0 时不要以为「代码跑过了」，那是这条链路完全没被覆盖。
+# ---------------------------------------------------------------------------
+def test_autopilot_actually_uses_depot(game):
+    """自检机器人必须真的会去补给站充能（否则遥测 depots 永远是 0）。"""
+    cell = _find_depot(game)
+    # 把玩家放在补给站旁边两格，清空敌人并锁住出兵，制造一个安全的空闲窗口
+    _put_player_on(game, max(0, cell[0] - 2), cell[1])
+    game.pending_spawns = 5          # 非零 → 不会判定过关
+    game.spawn_timer = 999.0
+    game.boss_timer = 0.0
+    before = getattr(game, "depot_total", 0)
+    for _ in range(int(C.FPS * 8)):
+        game.tanks = [t for t in game.tanks if t.kind == "player"]
+        game.pending_spawns = 5
+        game.spawn_timer = 999.0
+        game._smoke_input()
+        game.update(1.0 / C.FPS)
+        if getattr(game, "depot_total", 0) > before:
+            break
+    assert getattr(game, "depot_total", 0) > before, "自检机器人 8 秒内没有去补给站充能"
+
+
+def test_depot_total_counts_across_levels(game):
+    """depot_total 是整局累计，depot_used 每关归零——遥测要看前者。"""
+    cell = _find_depot(game)
+    p = _put_player_on(game, cell[0], cell[1])
+    dt = 1.0 / C.FPS
+    for _ in range(int(C.DEPOT_CHARGE_TIME * C.FPS) + 5):
+        game._tick_depot(p, dt)
+    assert game.depot_used == 1
+    assert game.depot_total == 1
+    game.load_level(1)               # 换关：per-level 的归零，整局的累加
+    assert game.depot_used == 0
+    assert game.depot_total == 1
+
+
+def test_bot_opens_brick_while_navigating(game):
+    """机器人被砖墙挡住时必须开火，而不是干站着。
+
+    历史上 `_bot_goto` 只在「场上有敌人」时才开路，于是没有敌人时机器人走到
+    砖墙前就一动不动（去补给站的路上必被基地旁那道砖墙拦死）。
+    """
+    cell = _find_depot(game)
+    p = _put_player_on(game, max(0, cell[0] - 3), cell[1])
+    game.tanks = [p]
+    game.pending_spawns = 5
+    game.spawn_timer = 999.0
+    # 在玩家与目标之间硬塞一堵砖墙
+    wall = max(0, cell[0] - 2)
+    for r in range(C.ROWS):
+        game.grid[r][wall] = C.BRICK
+    game.grid[cell[1]][wall] = C.BRICK
+    game.grid[pcell_row(p)][wall] = C.BRICK
+    before = len(game.bullets) + game.steel_breaks
+    for _ in range(int(C.FPS * 2)):
+        game._smoke_input()
+        game.update(1.0 / C.FPS)
+        if game.grid[cell[1]][wall] != C.BRICK:
+            return                    # 砖被打穿了
+    # 没打穿也得打出过子弹（证明它在尝试，而不是干等）
+    assert len(game.bullets) + game.steel_breaks > before or game.grid[cell[1]][wall] != C.BRICK
+
+
+def pcell_row(t):
+    return max(0, min(C.ROWS - 1, int(t.cy) // C.TILE))

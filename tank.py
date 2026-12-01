@@ -173,6 +173,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self._carry_weapon = 0
         self.combo = 0
         self.combo_timer = 0.0
+        # 补给站累计使用次数：depot_used 每关归零，遥测里看不到整局的量，
+        # 而「机器人到底用了几次补给站」只能靠整局累加判断。
+        self.depot_total = 0
         self.load_level(0)
 
     def load_level(self, idx):
@@ -599,14 +602,16 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                          len(self.tanks), len(self.bullets), self.pending_spawns, self.msg))
                 print("[TELEMETRY] dropped=%d picked=%d by_kind=%s bfs=%d steel_breaks=%d "
                       "weapon=%d kills=%d best=%d stuck_events=%d unsticks=%d spawn_forced=%d "
-                      "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d depots=%d"
+                      "max_combo=%d boss=%d sniper_shots=%d bomber_expl=%d "
+                      "depots=%d depot_total=%d"
                       % (self.pw_dropped, self.pw_picked, self.pw_by_kind, self.bfs_calls,
                          self.steel_breaks,
                          self.player.weapon if self.player else -1,
                          self.total_kills, self.best,
                          self.stuck_events, self.unstick_count, self.spawn_events,
                          self.max_combo, self.boss_killed,
-                         self.sniper_shots, self.bomber_expl, self.depot_used))
+                         self.sniper_shots, self.bomber_expl,
+                         self.depot_used, getattr(self, "depot_total", 0)))
                 self.running = False
         pygame.quit()
 

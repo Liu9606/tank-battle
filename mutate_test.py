@@ -218,6 +218,20 @@ MUTATIONS = [
      "            tank.depot_charge = 0.0\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
      "            tank.depot_charge = tank.depot_charge\n            return\n        if self.depot_cd.get((c, r), 0.0) > 0:",
      "depot_resets_when_player_leaves"),
+    # 第十四轮补：把补给站从自检机器人的决策里摘掉。这类「机制还在但没人走」
+    # 的变异最隐蔽——所有单元测试都绿，只有端到端跑一局才看得出 depots 恒为 0。
+    ("自检机器人不再去补给站（机制在但没人走那条路）",
+     "autopilot.py",
+     "        if ready and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:",
+     "        if False and not threats and p.shield < DEPOT_SHIELD_TIME - 0.5:",
+     "autopilot_actually_uses_depot"),
+    # 第十四轮补：机器人在无敌人时不再开砖墙。历史上 `_bot_goto` 的开路判断
+    # 写在调用方的「有敌人」条件下面，没有敌人时机器人会卡死在砖墙前。
+    ("机器人被砖墙挡住时不再开火（会干站着）",
+     "autopilot.py",
+     "        if self._brick_ahead(p):\n            self.fire(p)\n            return True",
+     "        if False:\n            self.fire(p)\n            return True",
+     "bot_opens_brick_while_navigating"),
 ]
 
 

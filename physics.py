@@ -263,6 +263,7 @@ class PhysicsMixin:
             tank.shield = max(tank.shield, DEPOT_SHIELD_TIME)
             self.depot_cd[(c, r)] = DEPOT_COOLDOWN
             self.depot_used += 1
+            self.depot_total = getattr(self, "depot_total", 0) + 1
             self.add_float(tank.cx, tank.cy - 26, "充能", C_DEPOT_HI)
             self.sfx.play("pick")
 
