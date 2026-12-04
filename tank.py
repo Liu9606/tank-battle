@@ -157,6 +157,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.boss_killed = 0
         self.sniper_shots = 0
         self.bomber_expl = 0
+        self.station_total = 0
+        self.hit_stop = 0.0
         # 渲染专用随机源：draw() 里的噪声不能借全局 random，
         # 否则画面效果会改变全局随机流的抽取次数，连带推偏敌人 AI 决策。
         self._rng_render = random.Random(20260228)
@@ -209,6 +211,8 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.particles = []
         self.floaters = []
         self.powerups = []
+        # 击杀扩散环：纯反馈，不参与任何判定（判定看活不活、hp、碰撞）
+        self.rings = []
         # 结算排队：非 None 时 [reason, 剩余秒数]，计时到 0 才真正 game_over
         self._over_pending = None
         # 输入缓冲：[方向名 或 None, 剩余秒数] / 开火缓冲剩余秒数
@@ -238,6 +242,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.base_alive = True
         self.respawn_timer = 0.0
         self.shake = 0.0
+        self.hit_stop = 0.0
         self.player = None
         self._keep_weapon = getattr(self, "_carry_weapon", 0)
 
@@ -286,6 +291,12 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
             self._update_particles(dt, k)
             return
 
+        # 打击停顿：冻结玩法时间但保留粒子/震屏，让"打中了"有重量感。
+        # 用比例缩放而不是置零：完全冻结像掉帧，缩放到 6% 才是"顿一下"。
+        if self.hit_stop > 0:
+            dt = dt * HIT_STOP_SCALE
+            k = dt * FPS
+
         self._tick_player(dt, k)
         self._tick_tank_timers(dt)
         self._tick_station_cooldowns(dt)
@@ -293,14 +304,28 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self._tick_enemies(dt, k)
         self._tick_world(dt, k)
 
+    def _request_hit_stop(self, dur):
+        """请求一次打击停顿；已有停顿时只取较大者，不叠加（连杀不拖长）。"""
+        if dur <= 0:
+            return
+        if self.hit_stop < dur:
+            self.hit_stop = dur
+
+
     def _tick_clock(self, dt):
-        """全局计时：提示文字寿命、震屏衰减、供目标缓存用的累计时钟。"""
+        """全局计时：提示文字寿命、震屏衰减、打击停顿、供目标缓存用的累计时钟。
+
+        停顿衰减放这里而不是只在 playing 分支：非 playing 状态（过关界面、
+        结算面板）也要正常消耗它，否则停顿会残留着跨关串味。
+        """
         self._t_now = self._t_now + dt if hasattr(self, "_t_now") else dt
         if self.msg_timer > 0:
             self.msg_timer -= dt
         # 震屏用指数衰减而不是线性：线性在末尾会突然停住，指数是"慢慢静下来"
         if self.shake > 0:
             self.shake = max(0.0, self.shake - self.shake * SHAKE_DECAY * dt - 0.02 * dt)
+        if self.hit_stop > 0:
+            self.hit_stop = max(0.0, self.hit_stop - dt)
         if getattr(self, "bgm", None) is not None:
             self.bgm.tick(dt)
 

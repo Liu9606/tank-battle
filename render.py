@@ -73,6 +73,19 @@ class RenderMixin(HudMixin):
             r = max(1, int(p["r"] * (0.4 + a)))
             pygame.draw.circle(s, p["c"], (int(ox + p["x"]), int(oy + p["y"])), r)
 
+        # 击杀扩散环：从击杀点向外扩，边扩边淡。纯反馈，不参与判定。
+        # 半径从 0.2 格扩到 1.6 格，扩得比爆炸粒子范围更大，才不会被粒子埋掉；
+        # 用 SRCALPHA 描边圆而不是实心圆，实心会盖住下方坦克看着像多了一个方块。
+        for rg in self.rings:
+            a = max(0.0, min(1.0, rg["life"] / rg["max"]))
+            rad = max(3, int(TILE * (0.2 + (1.0 - a) * 1.4)))
+            surf = pygame.Surface((rad * 2 + 6, rad * 2 + 6), pygame.SRCALPHA)
+            r_, g_, b_ = KILL_RING_COLOR
+            pygame.draw.circle(surf, (r_, g_, b_, int(255 * a)),
+                               (rad + 3, rad + 3), rad, max(2, int(4 * a) + 1))
+            s.blit(surf, (int(ox + rg["x"]) - rad - 3,
+                          int(oy + rg["y"]) - rad - 3))
+
         # 飘字
         for f in self.floaters:
             surf = self.f_sm.render(f["t"], True, f["c"])

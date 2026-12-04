@@ -246,6 +246,34 @@ MUTATIONS = [
      "        self.station_cd[(c, r)] = cooldown",
      "        self.station_cd[(c, r)] = 0.0",
      "arsenal_goes_on_cooldown"),
+    # 第十六轮：打击停顿与击杀扩散环。
+    # 停顿是"反馈"不是"判定"：变异掉它不会崩，只会让击杀失去重量感。
+    ("击杀不触发停顿（打中敌人毫无反馈）",
+     "combat.py",
+     "            self._request_hit_stop(HIT_STOP_KILL)",
+     "            self._request_hit_stop(0)",
+     "kill_triggers_hit_stop"),
+    ("扩散环不生成（击杀只剩爆炸没有扩散）",
+     "combat.py",
+     '        self.rings.append({"x": x, "y": y, "life": KILL_RING_TIME,',
+     '        self.rings.append({"x": x, "y": y, "life": 0.0,',
+     "kill_spawns_ring"),
+    ("停顿期间世界不减速（停顿形同虚设）",
+     "tank.py",
+     "            dt = dt * HIT_STOP_SCALE",
+     "            dt = dt * 1.0",
+     "does_not_freeze_world_completely"),
+    ("停顿不衰减（卡住不归零，变成永久冻结）",
+     "tank.py",
+     "            self.hit_stop = max(0.0, self.hit_stop - dt)",
+     "            self.hit_stop = max(1.0, self.hit_stop - dt)",
+     "hit_stop_times_out"),
+    # 第十六轮补的渲染测试：数据进了列表但没画出来，只断言列表长度的测试抓不到。
+    ("扩散环进了列表但没画到屏幕上",
+     "render.py",
+     "        for rg in self.rings:",
+     "        for rg in []:",
+     "actually_rendered"),
 ]
 
 

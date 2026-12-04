@@ -116,6 +116,7 @@ class CombatMixin:
             return
         t.alive = False
         self.boom(t.cx, t.cy, 26, big=True, color=(255, 150, 60))
+        self.kill_ring(t.cx, t.cy)
         self.sfx.play("boom")
         self.shake = 0.5
         if t.kind == "player":
@@ -128,6 +129,8 @@ class CombatMixin:
             self._carry_weapon = lv
             self._keep_weapon = lv
             self.sfx.play("die")
+            # 玩家阵亡是全局重击：停顿比击杀敌人略长，制造"沉下去"的一瞬
+            self._request_hit_stop(HIT_STOP_HURT)
         else:
             gain = {"normal": 100, "fast": 200, "heavy": 300,
                     "sniper": 250, "bomber": 180, "boss": 2000}[t.kind]
@@ -147,9 +150,14 @@ class CombatMixin:
             if t.kind == "boss":
                 self.boss_killed += 1
                 self.boom(t.cx, t.cy, 60, big=True, color=(255, 120, 160))
+                self.kill_ring(t.cx, t.cy)
                 self.shake = 1.2
                 self.msg = "BOSS 击破！"
                 self.msg_timer = 2.0
+                # Boss 是全场景最重的事件：停顿给长一点
+                self._request_hit_stop(HIT_STOP_BOSS)
+            else:
+                self._request_hit_stop(HIT_STOP_KILL)
             self.maybe_drop(t)
 
     def maybe_drop(self, t):
@@ -291,6 +299,14 @@ class CombatMixin:
             f["y"] -= 26 * dt
             f["life"] -= dt
         self.floaters = [f for f in self.floaters if f["life"] > 0]
+        for rg in self.rings:
+            rg["life"] -= dt
+        self.rings = [rg for rg in self.rings if rg["life"] > 0]
+
+    def kill_ring(self, x, y):
+        """击杀扩散环：纯反馈，不参与判定。"""
+        self.rings.append({"x": x, "y": y, "life": KILL_RING_TIME,
+                           "max": KILL_RING_TIME})
 
     def boom(self, x, y, n=16, big=False, color=(255, 190, 80)):
         for _ in range(n):

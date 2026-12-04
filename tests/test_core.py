@@ -2024,3 +2024,195 @@ def test_arsenal_pays_off_when_already_maxed(game):
         game._tick_station(p, dt)
     assert game.score == score0 + 400, "满级时站弹药库没有换成加分"
     assert game.station_cd.get(cell, 0.0) > 0.0, "加分兑换也要进冷却"
+
+
+# ---------------------------------------------------------------------------
+# 26. 打击停顿（hit-stop）：击杀瞬间冻结玩法时间 + 扩散环
+#     停顿只改反馈不改判定；完全冻结会像掉帧，所以留 HIT_STOP_SCALE 的比例推进。
+# ---------------------------------------------------------------------------
+def test_kill_triggers_hit_stop(game):
+    """击杀敌人必须触发 hit-stop，且值是配置里的 HIT_STOP_KILL。"""
+    game.state = "playing"
+    p = game.player
+    p.shield = 0.0
+    # 敌人对齐玩家炮管中轴（子弹从 tank.cx 射出，放在 tank.x 会错轴打不中）
+    enemy = G.Tank(p.cx - C.TANK_SIZE / 2, p.y - 64, "normal", "up")
+    enemy.alive = True
+    enemy.shield = 0.0
+    # 钉住敌人：不移动、不开火，保证子弹必然命中，测试只验证击杀反馈本身
+    enemy.speed = 0.0
+    enemy.cool = 999.0
+    enemy.think = 999.0
+    game.tanks.append(enemy)
+    # 清掉子弹路径上的砖：第 1 关玩家正上方是砖墙（row 11），子弹打砖就消亡了
+    for r in range(0, C.ROWS):
+        game.grid[r][int(p.cx) // C.TILE] = C.EMPTY
+    game.fire(p)
+    hit = False
+    for _ in range(int(C.FPS * 3)):
+        game.update(1.0 / C.FPS)
+        if not enemy.alive:
+            assert game.hit_stop > 0, "击杀后没有打击停顿"
+            assert abs(game.hit_stop - C.HIT_STOP_KILL) < 1e-6
+            hit = True
+            break
+    assert hit, "3 秒内没有击杀发生（子弹没打中）"
+
+
+def test_boss_kill_has_longer_hit_stop(game):
+    """Boss 击杀的停顿必须比普通敌人长，体现事件重量。"""
+    assert C.HIT_STOP_BOSS > C.HIT_STOP_KILL, "Boss 停顿没比普通击杀长"
+    boss = G.Tank(64, 64, "boss", "down")
+    boss.alive = True
+    boss.shield = 0.0
+    game.tanks.append(boss)
+    game.kill_tank(boss)
+    assert abs(game.hit_stop - C.HIT_STOP_BOSS) < 1e-6
+
+
+def test_player_death_triggers_hit_stop(game):
+    """玩家阵亡也触发停顿，比击杀敌人长（全局重击）。"""
+    assert C.HIT_STOP_HURT > C.HIT_STOP_KILL
+    p = game.player
+    p.shield = 0.0
+    game.kill_tank(p)
+    assert game.hit_stop >= C.HIT_STOP_HURT
+
+
+def test_hit_stop_times_out(game):
+    """停顿倒计时必须自己归零，不能永久冻结。"""
+    game.hit_stop = C.HIT_STOP_KILL
+    for _ in range(int(C.FPS * (C.HIT_STOP_KILL + 1.0))):
+        game.update(1.0 / C.FPS)
+    assert game.hit_stop == 0.0
+
+
+def test_hit_stop_merge_takes_max(game):
+    """已有停顿时再请求，只取较大者，连杀不把停顿拖长。"""
+    game.hit_stop = C.HIT_STOP_KILL
+    game._request_hit_stop(C.HIT_STOP_KILL * 0.5)
+    assert abs(game.hit_stop - C.HIT_STOP_KILL) < 1e-9
+    game._request_hit_stop(C.HIT_STOP_BOSS)
+    assert abs(game.hit_stop - C.HIT_STOP_BOSS) < 1e-9
+
+
+def test_hit_stop_does_not_freeze_world_completely(game):
+    """停顿期间世界仍按 HIT_STOP_SCALE 比例推进——完全冻结像掉帧。"""
+    game.state = "playing"
+    # 找一个右侧连续两格为空的位置放坦克
+    placed = None
+    for r in range(C.ROWS):
+        for c in range(C.COLS - 2):
+            if game.grid[r][c] == C.EMPTY and game.grid[r][c + 1] == C.EMPTY:
+                x, y = G.cell_xy(c, r)
+                t = G.Tank(x, y, "normal", "right")
+                t.alive = True
+                t.shield = 0.0
+                t.cool = 0.0
+                # 钉住决策：否则敌人 AI 每帧重抽方向，可能转向导致 x 位移为 0
+                t.think = 999.0
+                t.path = []
+                game.tanks.append(t)
+                placed = t
+                break
+        if placed is not None:
+            break
+    assert placed is not None, "找不到可测试的空位"
+    game.hit_stop = 1.0                        # 保证整段测试期间都在停顿
+    x0 = placed.x
+    frames = int(C.FPS * 0.5)
+    for _ in range(frames):
+        game.update(1.0 / C.FPS)
+    dx = placed.x - x0
+    normal_dx = C.TANK_SPEED["normal"] * C.HIT_STOP_SCALE * frames
+    assert dx > 0, "停顿期间世界完全没推进（会变成掉帧感）"
+    assert dx <= normal_dx * 1.2, "停顿期间推进了正常速度（没有真正减速）"
+
+
+def test_kill_spawns_ring(game):
+    """击杀产生扩散环，环有寿命并被清理。"""
+    game.state = "playing"
+    p = game.player
+    p.shield = 0.0
+    enemy = G.Tank(p.cx - C.TANK_SIZE / 2, p.y - 64, "normal", "up")
+    enemy.alive = True
+    enemy.shield = 0.0
+    enemy.speed = 0.0
+    enemy.cool = 999.0
+    enemy.think = 999.0
+    game.tanks.append(enemy)
+    # 清掉子弹路径上的砖
+    for r in range(0, C.ROWS):
+        game.grid[r][int(p.cx) // C.TILE] = C.EMPTY
+    game.fire(p)
+    ring_seen = False
+    for _ in range(int(C.FPS * 3)):
+        game.update(1.0 / C.FPS)
+        if game.rings:
+            ring_seen = True
+        if not enemy.alive:
+            break
+    assert ring_seen, "击杀没有产生扩散环"
+    for _ in range(int(C.FPS * (C.KILL_RING_TIME + 1.0))):
+        game.update(1.0 / C.FPS)
+    assert game.rings == [], "扩散环超寿命后没被清理"
+
+
+def test_hit_stop_decay_while_non_playing_state(game):
+    """非 playing 状态（过关界面等）也要推进停顿，避免残留停顿跨关串味。"""
+    game.hit_stop = C.HIT_STOP_KILL
+    game.state = "levelclear"
+    for _ in range(int(C.FPS * (C.HIT_STOP_KILL + 1.0))):
+        game.update(1.0 / C.FPS)
+    assert game.hit_stop == 0.0
+
+
+def test_kill_ring_is_actually_rendered(game):
+    """扩散环必须真的被画到屏幕上，而不只是进了 self.rings 列表。
+
+    历史事故：kill_ring() 写好了、数据也进列表了、test_kill_spawns_ring 也绿了，
+    但 render.draw() 里根本没有画环的代码 —— 环列表全程是个死数据。
+    只断言列表长度的测试抓不到这种「数据有、渲染没有」的缺陷，
+    必须比较「有环」与「无环」两帧的像素差异，且差异要落在环的位置附近。
+    """
+    game.state = "playing"
+    # 用空场地，排除地块/坦克/粒子干扰，只看环
+    for r in range(C.ROWS):
+        for c in range(C.COLS):
+            game.grid[r][c] = C.EMPTY
+    game.tanks = [game.player]
+    game.bullets = []
+    game.particles = []
+    game.floaters = []
+    game.powerups = []
+    game.player.x, game.player.y = G.cell_xy(0, 0)
+    game.shake = 0.0
+
+    cx = C.PAD + 6 * C.TILE + C.TILE / 2
+    cy = C.PAD + 6 * C.TILE + C.TILE / 2
+
+    game.rings = []
+    game.draw()
+    plain = pygame.image.tostring(game.screen, "RGB")
+
+    game.rings = [{"x": 6 * C.TILE + C.TILE / 2,
+                   "y": 6 * C.TILE + C.TILE / 2,
+                   "life": C.KILL_RING_TIME * 0.5,
+                   "max": C.KILL_RING_TIME}]
+    game.draw()
+    with_ring = pygame.image.tostring(game.screen, "RGB")
+
+    assert plain != with_ring, "有环与无环渲染结果完全相同——环根本没画出来"
+
+    # 差异必须出现在环附近，而不是画面别处
+    w = C.WIN_W
+    changed_near = 0
+    for y in range(C.PAD, C.PAD + C.PH, 2):
+        for x in range(C.PAD, C.PAD + C.PW, 2):
+            i = (y * w + x) * 3
+            if plain[i:i + 3] != with_ring[i:i + 3]:
+                if abs(x - cx) < C.TILE * 2 and abs(y - cy) < C.TILE * 2:
+                    changed_near += 1
+    assert changed_near > 10, (
+        "环的像素变化不在击杀点附近（changed_near=%d）" % changed_near)
+
