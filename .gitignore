@@ -87,3 +87,4 @@ mut_out.txt
 _diag_*.py
 *_out.txt
 real*.txt
+pytest.log
