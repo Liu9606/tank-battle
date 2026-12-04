@@ -310,6 +310,29 @@ MUTATIONS = [
      "        return pygame.SCALED | pygame.RESIZABLE",
      "        return pygame.RESIZABLE",
      "display_flags_use_scaled"),
+    ("Boss 血条标题不写形态名（只能靠颜色猜是哪种 Boss）",
+     "hud.py",
+     '        form_name = BOSS_FORM_LABEL.get(getattr(b, "form", "cannon"), "")',
+     '        form_name = ""',
+     "boss_bar_shows_form_name"),
+    # 第十八轮补：基线字体必须与环境无关。
+    # 2026-12-04 的 CI 就是被这个挡住——runner 没有中文字体，
+    # 同一段文字画出不同像素，像素指纹随机器变化。
+    ("基线不再固定字体（CI 上没有中文字体，像素哈希必然不同）",
+     "baseline.py",
+     'os.environ.setdefault("TANK_FIXED_FONT", "1")',
+     'os.environ.setdefault("TANK_FIXED_FONT", "0")',
+     "baseline_uses_environment_independent_font or fixed_font_flag_parsing"),
+    ("固定字体模式失效（仍然优先用系统字体）",
+     "resources.py",
+     "    if _FIXED_FONT:\n        return pygame.font.Font(None, size + 4)",
+     "    if False:\n        return pygame.font.Font(None, size + 4)",
+     "fixed_font_renders_identically"),
+    ("固定字体开关把 '0' 也当真（关不掉，CI 上照样漂移）",
+     "resources.py",
+     '_FIXED_FONT = os.environ.get("TANK_FIXED_FONT", "") not in ("", "0")',
+     '_FIXED_FONT = bool(os.environ.get("TANK_FIXED_FONT"))',
+     "fixed_font_flag_parsing"),
 ]
 
 

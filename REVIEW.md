@@ -3,8 +3,8 @@
 > 评审日期：2026-12-04（第十八轮开发后更新）
 > 版本：15 关卡 + 关卡编辑器 + 道具系统 + BFS 寻路 + 武器升级 + 存档 + 水/冰/补给站地形 + Boss 双形态 + 草丛隐匿 + 连杀 Combo + 通关结局 + BGM + CI
 > 评审人：SensenNova · lead
-> 最新结论见**第二十四节**（退出丢进度等四个真缺陷的修复，综合完成度约 98%）；第二十三节为让自检机器人真的会玩，第二十二节为打击停顿，第二十一节为弹药库，第十九节为编辑器 + BGM + 分工验证 + 两个沉默 bug
-> 测试规模：177 条 pytest / 51 个变异 / 100 轮 soak / 15 关冒烟 / 5 场景行为基线
+> 最新结论见**第二十五节**（CI 从未通过——测试与基线都在断言系统有中文字体，综合完成度约 98%）；第二十四节为退出丢进度等四个真缺陷，第二十三节为让自检机器人真的会玩，第二十二节为打击停顿，第二十一节为弹药库，第十九节为编辑器 + BGM + 分工验证 + 两个沉默 bug
+> 测试规模：180 条 pytest / 55 个变异 / 100 轮 soak / 15 关冒烟 / 5 场景行为基线
 
 ---
 
@@ -1619,3 +1619,80 @@ assert heavy_pixels(17) < heavy_pixels(12) * 0.6
 | 工程质量 | 97% | **98%** | 退出不丢数据、失焦不丢基地、测试 177 条 / 变异 50 条 |
 | 视觉与手感 | 95% | **96%** | HUD 不再少报敌军；窗口可缩放、可全屏 |
 | 综合 | 98% | **98%** | 分数没变，但「可信度」变高了 |
+
+## 二十五、第十八轮补：CI 从未通过，因为测试在断言「系统有中文字体」
+
+### 25.1 现象与定位
+
+GitHub Actions 只跑过两次（`c1d9ae9` 与 `cc9d2a7`），**两次都失败**，而且四个 job（ubuntu/windows × py3.10/py3.12）全部停在同一处：第 6 步 `pytest 回归网`。annotations 只给 `Process completed with exit code 1`，日志 API 匿名拉取返回 403，`gh` 未安装——**拿不到任何断言详情**。
+
+于是改用「本机等价复现」：
+
+1. `git clone` 到干净目录 → `pytest` 全绿，说明不是仓库内容问题。
+2. 建 venv 对齐 CI 依赖（numpy 2.5.5 / pygame-ce 2.5.8 / pytest 9.2.0，与本地一致）→ 仍全绿，说明不是版本问题。
+3. 写一个 pytest 插件 `_fontsim.py`，在 `pytest_configure` 里把 `resources._FONT_FILE = None` 并把四个模块的 `load_font` 全换成 `pygame.font.Font(None, size)`——**模拟没有中文字体的 runner** → 立刻复现 2 条失败。
+
+结论：不是代码坏了，是**测试断言了环境**。
+
+### 25.2 缺陷一：断言「渲染结果不同」等于断言「系统有中文字体」
+
+`test_boss_bar_shows_form_name` 原本这样判断「血条上写了形态名」：
+
+```python
+assert bar_pixels(form) != bar_pixels(other), "两种形态的 Boss 血条长得一模一样"
+```
+
+Windows 上「炮击型」「冲撞型」画成两组不同字形，像素自然不同；runner 上没有中文字体，两串字符都渲染成同一个缺字方块，**像素必然相等**。
+
+正确做法是断言「代码把形态名传下去了」，而不是「画出来的东西不一样」：
+
+```python
+class _SpyFont:                      # 替换整个 font 对象
+    def render(self, text, *a, **kw):
+        seen.append(text)
+        return self._real.render(text, *a, **kw)
+
+assert C.BOSS_FORM_LABEL[form] in titles[0]   # 标题里必须有形态名
+assert "阶段" in titles[0]
+```
+
+**踩到的坑**：第一次想 monkeypatch `game.f_xs.render`，报 `AttributeError: 'pygame.font.Font' object attribute 'render' is read-only`——`pygame.font.Font` 是 C 扩展类型，实例方法不可覆盖，必须把整个对象换掉。
+
+### 25.3 缺陷二：行为基线的像素指纹同样依赖字体
+
+修完 pytest，下一步 `baseline.py check` 仍然会挂。它的像素指纹来自 `pygame.image.tostring(screen, "RGB")`，里面**必然包含 HUD 的中文**。ubuntu runner 上字形不同 → 像素串不同 → 报「渲染像素不一致（逻辑相同但画面变了）」。
+
+这不是「CI 环境配错了」，而是**基线的定义本身不该包含字形**。修法：`resources.load_font` 支持 `TANK_FIXED_FONT` 环境变量，开启时直接返回 `pygame.font.Font(None, size+4)`；`baseline.py` 用 `os.environ.setdefault("TANK_FIXED_FONT", "1")` 默认打开。这样像素指纹只反映布局、几何与配色，与机器装了什么字体无关。
+
+修后重存基线，五个场景的**逻辑哈希完全没变**（说明这个改动纯属渲染层），像素哈希全部更新：
+
+| 场景 | 逻辑 | 像素（新） | score |
+|---|---|---|---|
+| seed101_L0 | 5d2efa5bdd5a | ec8af23d267b | 1060 |
+| seed202_L2 | 1075ecaa2ce1 | f3f6277058d8 | 840 |
+| seed303_L4 | a6a71e599304 | 2142f58ed310 | 3410 |
+| seed404_L8 | e632e8698217 | 5585bda50110 | 4120 |
+| seed505_L9 | ef766826e92c | c0d35eec7d4c | 4780 |
+
+### 25.4 缺陷三：开关写成 `bool()` 等于关不掉
+
+第一版 `_FIXED_FONT = bool(os.environ.get("TANK_FIXED_FONT"))`。字符串 `"0"` 在 Python 里是真值，于是 `TANK_FIXED_FONT=0` 仍然开启固定字体。变异测试最初也没抓到——因为那条测试只 `grep` 了变量名在不在源码里，没有验证取值解析。改成 `os.environ.get("TANK_FIXED_FONT", "") not in ("", "0")`，并补一条直接断言三组取值（`"1"`→True、`"0"`→False、`""`→False）的测试。
+
+**这里有个更一般的教训**：`assert "TANK_FIXED_FONT" in src` 这种「源码里有没有这个字符串」的测试，只能证明「有人写过这个名字」，证明不了「它按预期工作」。凡是能用行为断言的，不要用文本断言。
+
+### 25.5 验证
+
+| 检查项 | 本机 | CI 等价环境（venv + `_fontsim`） |
+|---|---|---|
+| `pytest` | 180 passed | 180 passed |
+| `mutate_test.py` | 55/55 | 55/55 |
+| `baseline.py check` | 一致 | 一致 |
+| `validate_levels.py` | 15 关通过 | 15 关通过 |
+| `smoke_all.py` | 15 关通过 | 15 关通过 |
+| `probe_base_bfs.py` | 0/45 空路径 | 0/45 空路径 |
+
+### 25.6 下一步
+
+- CI 的 `windows-latest / py3.10` 与 `ubuntu-latest / py3.10` 两个 job 仍未真正验证过（本地只有 3.12）。
+- `grab.py`（Win32 截图）、`make_icon.py`（Pillow 打图标）、`build.bat`（PyInstaller）都不在 CI 覆盖范围，属 Windows 专属工具链。
+- 仓库以 gitee 为主、github 为镜像，两边手动同步。

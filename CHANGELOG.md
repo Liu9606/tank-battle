@@ -6,6 +6,21 @@
 
 ## [未发布]
 
+### 修复（第十八轮补：CI 上的字体依赖）
+
+- **GitHub Actions 从未通过，原因是测试与基线都依赖系统中文字体。** runner 上没有 SimHei / 微软雅黑：
+  - 	est_boss_bar_shows_form_name 断言「两种形态的血条像素不同」，无中文字体时两者都变成同一个缺字方块，必然相等。改为用 spy 字体捕获渲染文本，断言标题里含 BOSS_FORM_LABEL[form] 与「阶段」。顺带发现 pygame.font.Font.render 是只读属性，不能 monkeypatch，必须替换整个 font 对象。
+  - aseline.py 的**像素指纹**同样依赖字体，在 ubuntu 上必然与 Windows 上存的基线不同。新增 TANK_FIXED_FONT 环境变量，
+esources.load_font 在它开启时直接返回 pygame.font.Font(None, size+4)，aseline.py 默认把它设成 1——像素指纹只反映布局与几何，不再随机器漂移。
+  - 取值解析用 
+ot in (", 0) 而不是 ool(...)：后者把字符串 0 当真，等于关不掉。
+
+### 测试（第十八轮补）
+
+- 新增 3 条：	est_baseline_uses_environment_independent_font（断言 baseline.py 默认钉字体）、	est_fixed_font_flag_parsing_treats_zero_as_off（三组取值 1 / 0 / " 的解析）、	est_fixed_font_renders_identically_regardless_of_system_fonts（同文本在「无字体 / 有 SimHei」下像素一致）。总数 177 → 180。
+- 新增 4 条变异：Boss 血条不写形态名、基线不固定字体、固定字体模式失效、固定字体开关把 '0' 也当真。总数 51 → 55。
+- **教训**：断言「渲染结果不同」等于断言了系统字体存在；要断言的是「代码把某个值传下去」。
+
 ### 新增（第十八轮：续关 / 窗口 / 焦点）
 
 - **续关**：中途退出（Esc 或关窗口）会把当前关卡、分数、命、武器等级写进

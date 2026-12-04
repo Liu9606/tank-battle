@@ -183,7 +183,7 @@ tank-battle/
 ├── validate_levels.py   关卡地图校验（尺寸/基地/出生点/连通性/水域割裂）
 ├── baseline.py          行为基线快照（重构前后逐帧比对逻辑 + 像素哈希）
 ├── analyze_structure.py 列出各类/函数起止行与行数（评估拆分工作量）
-├── tests/test_core.py   pytest 回归测试（177 条 / 152 个用例）
+├── tests/test_core.py   pytest 回归测试（180 条 / 155 个用例）
 ├── mutate_test.py       变异测试（50 条，验证回归测试本身有效）
 ├── run_tests.bat        一键跑完校验 + pytest + 变异测试
 ├── smoke_all.py         全关冒烟（每关 600 帧，CI 里跑）
@@ -309,7 +309,7 @@ python editor.py --export   # 只做导出：maps/*.txt → levels.py
 ## 回归测试
 
 ```powershell
-python -m pytest          # 177 条，约 15 秒
+python -m pytest          # 180 条，约 15 秒
 python mutate_test.py     # 变异测试，验证这些测试真的能抓 bug
 run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测试
 ```
@@ -345,7 +345,7 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 
 `mutate_test.py` 会故意把源码改成「错误但语法合法」的版本，跑对应测试，期望**至少一个测试失败**。如果改坏了测试还全绿，说明这条测试是假保护。
 
-当前结果：**51/51 个变异全部被抓住**。
+当前结果：**55/55 个变异全部被抓住**。
 
 ```
 [抓到] 水混进 BULLET_BLOCK（坦克能隔河互射变成子弹被河挡住）
@@ -400,7 +400,7 @@ run_tests.bat             # 一键跑完：关卡校验 → pytest → 变异测
 
 ## 行为基线（重构用）
 
-改代码结构、但要求「行为绝对不变」时用它。177 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
+改代码结构、但要求「行为绝对不变」时用它。180 条 pytest 只能证明「测过的还测得过」，抓不到没测到的角落；基线跑的是**逐帧全量状态 + 像素双哈希**。
 
 ```powershell
 python baseline.py save     # 改动前存基线
@@ -591,7 +591,7 @@ python baseline.py check      # 行为轨迹是否符合预期（改了数值就
 | 步骤 | 作用 |
 |---|---|
 | `validate_levels.py` | 15 张地图尺寸、基地位置、出生点、连通性、水域割裂 |
-| `pytest -q` | 177 条回归测试 |
+| `pytest -q` | 180 条回归测试 |
 | `mutate_test.py` | 37 条变异，确认测试真能抓错 |
 | 还原检查 | `git status --porcelain` 确认变异测试没留下脏改动 |
 | `baseline.py check` | 行为指纹比对（仅 ubuntu + 3.12，像素哈希对 SDL 版本敏感） |

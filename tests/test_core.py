@@ -7,6 +7,7 @@
 运行：python -m pytest tests -v
 """
 import math  # noqa: E402
+import io
 import os
 import random
 import sys
@@ -851,7 +852,13 @@ def test_boss_form_renders_in_every_direction(game, form, direction):
 
 @pytest.mark.parametrize("form", ["cannon", "charger"])
 def test_boss_bar_shows_form_name(game, form):
-    """HUD 血条标题必须写出形态名，玩家不能只靠颜色猜。"""
+    """HUD 血条标题必须写出形态名，玩家不能只靠颜色猜。
+
+    断言的是「渲染时传入的文本里含形态名」，不是「两份画面的像素不同」——
+    后者依赖字体有中文字形，而 CI runner 上没有 SimHei / 微软雅黑，
+    「炮击型」和「冲撞型」都会渲染成同样的缺字方块，两个像素串必然相等。
+    这个测试曾在 GitHub Actions 的 4 个 job 上全部因此失败。
+    """
     b = G.Tank(64, 64, "boss", "down")
     b.form = form
     b.phase = 1
@@ -861,17 +868,35 @@ def test_boss_bar_shows_form_name(game, form):
     y = game.draw_boss_bar(game.screen, 10, 10)
     assert y > 10, "血条没有推进 y，说明没画出来"
 
-    # 标题文字里必须有这个形态的名字：把标题单独渲染出来对比像素，
-    # 两种形态的血条画面必须不同，否则说明形态名没画进去。
-    def bar_pixels(name):
-        surf = pygame.Surface((C.WIN_W, 40))
-        surf.fill((0, 0, 0))
-        b.form = name
-        game.draw_boss_bar(surf, 10, 10)
-        return pygame.image.tostring(surf, "RGB")
+    # 记录 draw_boss_bar 期间所有被渲染的文本。
+    # pygame.font.Font.render 是只读属性，只能换掉整个 font 对象。
+    seen = []
 
-    other = "cannon" if form == "charger" else "charger"
-    assert bar_pixels(form) != bar_pixels(other), "两种形态的 Boss 血条长得一模一样"
+    class _SpyFont(object):
+        def __init__(self, real):
+            self._real = real
+
+        def render(self, text, *a, **kw):
+            seen.append(text)
+            return self._real.render(text, *a, **kw)
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    real_font = game.f_xs
+    game.f_xs = _SpyFont(real_font)
+    try:
+        surf = pygame.Surface((C.WIN_W, 40))
+        game.draw_boss_bar(surf, 10, 10)
+    finally:
+        game.f_xs = real_font
+
+    titles = [t for t in seen if t.startswith("BOSS")]
+    assert titles, "血条没有渲染标题，形态名无从显示"
+    label = C.BOSS_FORM_LABEL[form]
+    assert label in titles[0], (
+        "血条标题 %r 里没有形态名 %r —— 玩家只能靠颜色猜" % (titles[0], label))
+    assert "阶段" in titles[0], "标题缺少阶段号"
 
 
 def test_dead_boss_bar_does_not_consume_space(game):
@@ -2421,3 +2446,68 @@ def test_hud_enemy_count_is_not_truncated(game):
     assert many < twelve * 0.6, (
         "17 个敌人时画出的图标像素数（%d）不该接近 12 个时（%d）——"
         "说明仍在截断而不是显示 ×17" % (many, twelve))
+
+# ---------------------------------------------------------------- 27. 基线字体与机器无关
+#
+# GitHub Actions 的 runner 上没有任何中文字体。没有这条约束时，
+# 同一段文字在 Windows（SimHei）与 ubuntu（缺字方块）上画出的像素完全不同，
+# baseline.py 的像素指纹就会随机器变化，看起来像「重构改了画面」。
+# 2026-12-04 的 CI run 2 正是被这个问题挡住。
+
+
+def test_baseline_uses_environment_independent_font():
+    """baseline.py 必须把字体钉成与系统无关，否则 CI 上像素哈希必然不同。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(os.path.dirname(here), "baseline.py")
+    with io.open(path, encoding="utf-8") as f:
+        src = f.read()
+    assert 'setdefault("TANK_FIXED_FONT", "1")' in src, (
+        "baseline.py 没有把 TANK_FIXED_FONT 默认设成开：无中文字体的 runner 上"
+        "像素哈希会与 Windows 基线不同，CI 行为基线校验将永远失败")
+
+
+def test_fixed_font_flag_parsing_treats_zero_as_off():
+    """TANK_FIXED_FONT 的取值必须真的被解析，而不只是被读取。
+
+    写成 bool(os.environ.get(...)) 时字符串 "0" 也是真值，
+    于是「关掉固定字体」这个动作根本没发生，基线在 CI 上照样漂移。
+    """
+    import importlib
+
+    import resources as R
+
+    env_key = "TANK_FIXED_FONT"
+    old = os.environ.get(env_key)
+    old_flag = R._FIXED_FONT
+    try:
+        for raw, expect in (("1", True), ("0", False), ("", False)):
+            os.environ[env_key] = raw
+            importlib.reload(R)
+            assert R._FIXED_FONT is expect, (
+                "TANK_FIXED_FONT=%r 应解析成 %r，实际 %r" % (
+                    raw, expect, R._FIXED_FONT))
+    finally:
+        if old is None:
+            os.environ.pop(env_key, None)
+        else:
+            os.environ[env_key] = old
+        importlib.reload(R)
+        R._FIXED_FONT = old_flag
+
+
+def test_fixed_font_renders_identically_regardless_of_system_fonts():
+    """打开 TANK_FIXED_FONT 后，系统里有没有中文字体都不影响渲染结果。"""
+    import resources as R
+
+    old_fixed, old_file = R._FIXED_FONT, R._FONT_FILE
+    try:
+        R._FIXED_FONT = True
+        R._FONT_FILE = None
+        a = R.load_font(14).render("BOSS 炮击型 阶段 2", True, (255, 255, 255))
+        R._FONT_FILE = r"C:\Windows\Fonts\simhei.ttf"
+        b = R.load_font(14).render("BOSS 炮击型 阶段 2", True, (255, 255, 255))
+        assert (pygame.image.tostring(a, "RGB")
+                == pygame.image.tostring(b, "RGB")), (
+            "固定字体模式下仍受系统字体影响——基线像素指纹会随机器漂移")
+    finally:
+        R._FIXED_FONT, R._FONT_FILE = old_fixed, old_file

@@ -1,7 +1,7 @@
 {
   "seed101_L0": {
     "hash": "5d2efa5bdd5a069f278623d990c343ba6e91565756d50e8208d5e8d24db198d9",
-    "pixels": "ef1c8f234d1d2d28e4703f59b1cb4ac6435da0a5534eab16bfdb2dcad0db56a6",
+    "pixels": "ec8af23d267b7567cf82da4cce4374acd6e1a2db30cc6b2ae66c413f997a1de8",
     "summary": {
       "score": 1060,
       "level_end": 0,
@@ -20,7 +20,7 @@
   },
   "seed202_L2": {
     "hash": "1075ecaa2ce18206da6eabb6fde6896a1bb191a4037e152dd09270247819f3ff",
-    "pixels": "9d34a08b75eca872b49f2341bd7275c291af20810fda9bcb5f291f423845d514",
+    "pixels": "f3f6277058d86671f1db70f5eac0dd13c59979ebd8936b4a348f724f4da1ba0e",
     "summary": {
       "score": 840,
       "level_end": 2,
@@ -39,7 +39,7 @@
   },
   "seed303_L4": {
     "hash": "a6a71e5993042398b07986ee7f53827d4b7f6e6e37de0379ea19cd3d7b6c1e99",
-    "pixels": "52aa56fe82e4cc36a3f0a60f0f049902a4d3426b3e130f62f5b64a920ea9c617",
+    "pixels": "2142f58ed3103a6f14002b4451a14aaa6f97892993e1bff96b34590df6d192d0",
     "summary": {
       "score": 3410,
       "level_end": 4,
@@ -58,7 +58,7 @@
   },
   "seed404_L8": {
     "hash": "e632e8698217508d1388328d9b50e728430ea7e5b2f82c848d033a21ad690945",
-    "pixels": "3f7246e049991c80b350724f13f3c7e317be75311f72b56544b4127e7a8efcda",
+    "pixels": "5585bda50110495cbde598d51906a5c3d47d14a703930466be5114b58d58c082",
     "summary": {
       "score": 4120,
       "level_end": 8,
@@ -77,7 +77,7 @@
   },
   "seed505_L9": {
     "hash": "ef766826e92ceb4150b867b60b2029c3a73200b5e30800a18f000f87db91a2f5",
-    "pixels": "69a2696b3497430a010c42b24f5680c91e2eb1bab4fb5222b6f3106878da3159",
+    "pixels": "c0d35eec7d4ca7ba0cad1793dc56835e3acba1c121b70614916defb1d4234dce",
     "summary": {
       "score": 4780,
       "level_end": 9,

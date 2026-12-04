@@ -22,8 +22,16 @@ def _font_path():
 
 _FONT_FILE = _font_path()
 
+# 有些场合需要「字形与环境无关」：行为基线的像素指纹就是。
+# 系统里装了哪个中文字体（SimHei / 微软雅黑 / 一个都没有的 CI runner）
+# 会让同样的文字画出完全不同的像素，于是像素哈希随机器变，
+# 看起来像「重构改了画面」。置这个环境变量后统一用 pygame 自带字体。
+_FIXED_FONT = os.environ.get("TANK_FIXED_FONT", "") not in ("", "0")
+
 
 def load_font(size, bold=False):
+    if _FIXED_FONT:
+        return pygame.font.Font(None, size + 4)
     if _FONT_FILE:
         try:
             f = pygame.font.Font(_FONT_FILE, size)

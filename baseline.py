@@ -16,6 +16,9 @@ import sys
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+# 像素指纹必须与「装了什么字体」无关，否则在没中文字体的 CI runner 上
+# 会与 Windows 存的基线不一致，被误判成「改了画面」。
+os.environ.setdefault("TANK_FIXED_FONT", "1")
 
 import random  # noqa: E402
 
