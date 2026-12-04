@@ -1893,23 +1893,31 @@ def test_depot_charge_resets_on_respawn(game):
 #     `depots` 一直是 0 时不要以为「代码跑过了」，那是这条链路完全没被覆盖。
 # ---------------------------------------------------------------------------
 def test_autopilot_actually_uses_depot(game):
-    """自检机器人必须真的会去补给站充能（否则遥测 depots 永远是 0）。"""
+    """自检机器人必须真的会「朝补给站去」，而不只是路过时被顺手充能。
+
+    这条测试第一版只看 `station_total` 有没有涨，结果变异「关掉站桩分支」
+    照样能过——因为补给站恰好落在「回基地待命」的必经之路上，机器人走过去
+    的路上就自动充上了。现在改成检查 `_bot_goal` 有没有指向站桩格本身。
+    """
     cell = _find_station(game)
-    # 把玩家放在补给站旁边两格，清空敌人并锁住出兵，制造一个安全的空闲窗口
     _put_player_on(game, max(0, cell[0] - 2), cell[1])
     game.pending_spawns = 5          # 非零 → 不会判定过关
     game.spawn_timer = 999.0
     game.boss_timer = 0.0
     before = getattr(game, "station_total", 0)
+    aimed = False
     for _ in range(int(C.FPS * 8)):
         game.tanks = [t for t in game.tanks if t.kind == "player"]
         game.pending_spawns = 5
         game.spawn_timer = 999.0
         game._smoke_input()
+        if getattr(game, "_bot_goal", None) == cell:
+            aimed = True
         game.update(1.0 / C.FPS)
         if getattr(game, "station_total", 0) > before:
             break
-    assert getattr(game, "station_total", 0) > before, "自检机器人 8 秒内没有去补给站充能"
+    assert aimed, "自检机器人没有把补给站当目标（只是路过时顺手充能）"
+    assert getattr(game, "station_total", 0) > before, "自检机器人 8 秒内没有完成充能"
 
 
 def test_depot_total_counts_across_levels(game):

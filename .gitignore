@@ -83,3 +83,7 @@ shots_fix/
 shots_fix2/
 shots_v3/
 mut_out.txt
+
+_diag_*.py
+*_out.txt
+real*.txt

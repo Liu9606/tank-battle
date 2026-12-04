@@ -62,13 +62,26 @@ class AIMixin:
         return t.dir
 
     def _brick_ahead(self, t, dist=TILE + 8):
-        """正前方是否有砖块（有就值得开炮打通）"""
+        """正前方是否有砖块（有就值得开炮打通）。
+
+        但如果这块砖后面紧挨着基地，就不能开火：子弹会打穿砖块继续飞，
+        下一格就是基地。这个 bug 让自检机器人在第 3 关把自己家拆了三局
+        （诊断输出：场上零敌人、玩家停在基地正上方朝下、基地被摧毁）。
+        """
         r = _rect_ahead(t, t.dir, dist)
         cc = int(r.centerx) // TILE
         rr = int(r.centery) // TILE
         if not (0 <= cc < COLS and 0 <= rr < ROWS):
             return False
-        return self.grid[rr][cc] == BRICK
+        if self.grid[rr][cc] != BRICK:
+            return False
+        # 再往前一格是基地就不打——打穿这层砖等于亲手拆家
+        dx, dy = DIRV[t.dir]
+        nc, nr = cc + dx, rr + dy
+        if (0 <= nc < COLS and 0 <= nr < ROWS
+                and (nc, nr) == tuple(BASE_CELL)):
+            return False
+        return True
 
     def _target_pos(self, t):
         """按权重选当前追击目标（玩家优先，关卡越高越倾向基地）。

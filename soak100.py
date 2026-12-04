@@ -165,7 +165,7 @@ def main():
     print("通关(victory) %d 轮 / %d" % (victory_n, ROUNDS))
 
     if not bad:
-        print("\n[OK] 100 轮全部无异常")
+        print("\n[OK] %d 轮全部无异常" % ROUNDS)
         return 0
 
     print("\n[FAIL] %d 轮存在问题：" % len(bad))

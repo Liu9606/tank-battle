@@ -232,8 +232,8 @@ MUTATIONS = [
     # 写在调用方的「有敌人」条件下面，没有敌人时机器人会卡死在砖墙前。
     ("机器人被砖墙挡住时不再开火（会干站着）",
      "autopilot.py",
-     "        if self._brick_ahead(p):\n            self.fire(p)\n            return True",
-     "        if False:\n            self.fire(p)\n            return True",
+     "        if self._brick_ahead(p):\n            if not self._shot_hits_base(p):\n                self.fire(p)\n            return True",
+     "        if False:\n            if not self._shot_hits_base(p):\n                self.fire(p)\n            return True",
      "bot_opens_brick_while_navigating"),
     # 第十五轮：弹药库。第二类站桩点，换的是武器而非护盾。
     ("弹药库站桩不升武器（站了个寂寞）",
