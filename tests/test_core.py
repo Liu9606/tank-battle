@@ -1367,6 +1367,34 @@ def test_bomb_still_clears_normal_enemies(game):
 # ---- 20. 覆盖层遮罩深度 ----
 
 
+def _bright_ratio(game, limit=24):
+    """统计场地区域里「亮像素」占比。
+
+    为什么不采样单点：覆盖层上面还盖着标题文字，文字本来就是亮的。
+    单点采样等于赌「这个坐标恰好落在字形空隙里」——Windows 上标题
+    「全 部 通 关」正中的空隙让采样得到 (2,2,3)，而 CI 的 Linux runner
+    没有中文字体、回退字体排布不同，同一坐标落在笔画上得到 (168,168,168)，
+    于是四个 job 里两条测试挂掉，与遮罩本身无关。
+    改成统计占比后判据变成「整片场地是否普遍透光」，与字形无关。
+    """
+    import config as C
+
+    bright = 0
+    total = 0
+    for y in range(C.PAD + 4, C.PAD + C.PH - 4, 3):
+        for x in range(C.PAD + 4, C.PAD + C.PW - 4, 3):
+            if max(game.screen.get_at((x, y))[:3]) > limit:
+                bright += 1
+            total += 1
+    return bright / float(total)
+
+
+def _fill_steel(game):
+    for r in range(len(game.grid)):
+        for c in range(len(game.grid[r])):
+            game.grid[r][c] = G.STEEL
+
+
 def test_overlay_hides_bright_tiles_behind_text(game):
     """覆盖层必须把底下最亮的地块压到几乎看不见。
 
@@ -1375,30 +1403,19 @@ def test_overlay_hides_bright_tiles_behind_text(game):
     把文案截成两段。这里用「最亮地块 + 覆盖层」实测像素，而不是断言 alpha 数值——
     以后换成别的遮罩实现（多块叠加、贴图、模糊）也能照样约束住。
     """
-    import config as C
-
-    # 造一块比钢块更亮的极端地块，留足余量
-    bright = (255, 255, 255)
-    for r in range(len(game.grid)):
-        for c in range(len(game.grid[r])):
-            game.grid[r][c] = G.STEEL
-
+    _fill_steel(game)
     game.state = "victory"
     game.draw()
 
-    # 采样文字区正中：原地块最亮，若透出来最容易被发现
-    cx, cy = C.PAD + C.PW // 2, C.PAD + C.PH // 2
-    px = game.screen.get_at((cx, cy))[:3]
-    assert max(px) <= 24, (
-        "覆盖层太透：底下地块透出了 %r，结论文案会被灰块截断" % (px,)
+    ratio = _bright_ratio(game)
+    assert ratio < 0.10, (
+        "覆盖层太透：%.1f%% 的场地像素透出了地块（文字只占几个百分点）"
+        % (ratio * 100.0)
     )
-    del bright
 
 
 def test_overlay_hides_bright_tiles_on_every_panel(game):
     """菜单/暂停/结算/过关/通关五个面板都要挡住底下地块。"""
-    import config as C
-
     panels = [
         ("menu", False, None),
         ("gameover", False, "基地被摧毁"),
@@ -1406,18 +1423,15 @@ def test_overlay_hides_bright_tiles_on_every_panel(game):
         ("levelclear", False, "第 10 关 通过！"),
         ("victory", False, None),
     ]
-    cx, cy = C.PAD + C.PW // 2, C.PAD + C.PH // 2
     for state, paused, msg in panels:
-        for r in range(len(game.grid)):
-            for c in range(len(game.grid[r])):
-                game.grid[r][c] = G.STEEL
+        _fill_steel(game)
         game.state = state
         game.paused = paused
-        if msg:
-            game.msg = msg
+        game.msg = msg or ""
         game.draw()
-        px = game.screen.get_at((cx, cy))[:3]
-        assert max(px) <= 24, "%s 面板透出地块 %r" % (state, px)
+        ratio = _bright_ratio(game)
+        assert ratio < 0.10, "%s 面板有 %.1f%% 场地像素透出地块" % (
+            state, ratio * 100.0)
 
 # ---- 21. 难度曲线与敌人分工 ----
 
@@ -2496,18 +2510,39 @@ def test_fixed_font_flag_parsing_treats_zero_as_off():
 
 
 def test_fixed_font_renders_identically_regardless_of_system_fonts():
-    """打开 TANK_FIXED_FONT 后，系统里有没有中文字体都不影响渲染结果。"""
+    """固定字体模式必须「不走系统字体」，而不是「碰巧画得一样」。
+
+    历史：这一版原本拿 simhei.ttf 与「无字体」两种输入比像素。
+    在 Linux runner 上 sysfont 找不到任何中文字体，两条路径都退化成
+    pygame 自带字体，像素自然相同 —— 于是「固定字体失效」这个变异
+    根本抓不到（54/55）。改成用记录器监视走了哪条分支，与字形无关。
+    """
     import resources as R
+
+    calls = []
+    real_font, real_sysfont = pygame.font.Font, pygame.font.SysFont
+
+    def spy_font(*a, **kw):
+        calls.append(("Font", a[0] if a else None))
+        return real_font(*a, **kw)
+
+    def spy_sysfont(*a, **kw):
+        calls.append(("SysFont", a[0] if a else None))
+        return real_sysfont(*a, **kw)
 
     old_fixed, old_file = R._FIXED_FONT, R._FONT_FILE
     try:
+        pygame.font.Font = spy_font
+        pygame.font.SysFont = spy_sysfont
         R._FIXED_FONT = True
-        R._FONT_FILE = None
-        a = R.load_font(14).render("BOSS 炮击型 阶段 2", True, (255, 255, 255))
-        R._FONT_FILE = r"C:\Windows\Fonts\simhei.ttf"
-        b = R.load_font(14).render("BOSS 炮击型 阶段 2", True, (255, 255, 255))
-        assert (pygame.image.tostring(a, "RGB")
-                == pygame.image.tostring(b, "RGB")), (
-            "固定字体模式下仍受系统字体影响——基线像素指纹会随机器漂移")
+        R._FONT_FILE = r"C:\Windows\Fonts\simhei.ttf"   # 故意给一个路径
+        R.load_font(14)
+        kinds = [k for k, _ in calls]
+        assert kinds == ["Font"], (
+            "固定字体模式下只该调用 pygame.font.Font(None)，实际走了 %r —— "
+            "基线像素指纹会随机器漂移" % (kinds,))
+        assert calls[0][1] is None, "固定字体模式仍用了系统字体文件 %r" % (
+            calls[0][1],)
     finally:
+        pygame.font.Font, pygame.font.SysFont = real_font, real_sysfont
         R._FIXED_FONT, R._FONT_FILE = old_fixed, old_file

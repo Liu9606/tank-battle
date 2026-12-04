@@ -88,3 +88,7 @@ _diag_*.py
 *_out.txt
 real*.txt
 pytest.log
+
+_cmsg.txt
+_pmsg.txt
+_p*.txt
