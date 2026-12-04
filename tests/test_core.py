@@ -2224,3 +2224,178 @@ def test_kill_ring_is_actually_rendered(game):
     assert changed_near > 10, (
         "环的像素变化不在击杀点附近（changed_near=%d）" % changed_near)
 
+# ---------------------------------------------------------------------------
+# 26. 续关 / 窗口 / 失焦暂停 / HUD 敌军计数（第十八轮）
+# ---------------------------------------------------------------------------
+def _isolated_save(tmp_path, monkeypatch):
+    """把存档目录指向 tmp_path，避免测试污染真实 save.json。"""
+    import resources as R
+
+    monkeypatch.setattr(R, "save_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(G, "save_dir", lambda: str(tmp_path))
+    return tmp_path / "save.json"
+
+
+def test_quit_writes_resume_progress(tmp_path, monkeypatch):
+    """中途退出必须把这一局记下来。
+
+    历史缺陷：Esc / 关窗口只是 running = False，玩家打了 5000 分退出后
+    save.json 里的 best 还是上一次的值，整局凭空消失。
+    """
+    path = _isolated_save(tmp_path, monkeypatch)
+    random.seed(11)
+    g = G.Game()
+    g.state = "playing"
+    g.level = 4
+    g.score = 5200
+    g.lives = 4
+    g.player.weapon = 2
+    g.quit_to_desktop()
+
+    assert g.running is False
+    import json
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["resume_level"] == 4
+    assert data["resume_score"] == 5200
+    assert data["resume_lives"] == 4
+    assert data["resume_weapon"] == 2
+    # 中途退出也该记进最高纪录：这一局的分是真打出来的
+    assert data["best"] >= 5200
+
+
+def test_resume_restores_state_and_costs_one_life(tmp_path, monkeypatch):
+    """续关要回到同一关同一分，并扣 RESUME_LIFE_COST 条命。"""
+    _isolated_save(tmp_path, monkeypatch)
+    random.seed(12)
+    g = G.Game()
+    g.state = "playing"
+    g.level = 6
+    g.score = 7300
+    g.lives = 4
+    g.player.weapon = 1
+    g.quit_to_desktop()
+
+    h = G.Game()
+    assert h.resume is not None, "退出后重开游戏应该读到续关记录"
+    assert h.resume_game() is True
+    assert h.level == 6
+    assert h.score == 7300
+    assert h.lives == 4 - C.RESUME_LIFE_COST
+    assert h.player.weapon == 1
+    assert h.state == "playing"
+
+
+def test_resume_needs_enough_lives(tmp_path, monkeypatch):
+    """命太少时不给续关记录，否则续完就死，等于白扣。"""
+    _isolated_save(tmp_path, monkeypatch)
+    random.seed(13)
+    g = G.Game()
+    g.state = "playing"
+    g.level = 3
+    g.score = 900
+    g.lives = C.RESUME_MIN_LIVES - 1
+    g.quit_to_desktop()
+
+    h = G.Game()
+    assert h.resume is None
+    assert h.resume_game() is False
+
+
+def test_resume_is_dropped_after_starting_new_game(tmp_path, monkeypatch):
+    """从头开始就必须作废续关记录，否则菜单一直提示「按 C 继续」。"""
+    path = _isolated_save(tmp_path, monkeypatch)
+    random.seed(14)
+    g = G.Game()
+    g.state = "playing"
+    g.level = 2
+    g.score = 1500
+    g.lives = 4
+    g.quit_to_desktop()
+
+    h = G.Game()
+    assert h.resume is not None
+    h.reset_game()
+    assert h.resume is None
+    h.score = 100
+    h.state = "gameover"
+    h.save_progress()
+
+    import json
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["resume_level"] == -1
+
+
+@pytest.mark.parametrize("blob", [
+    '{"resume_level": "abc", "resume_lives": "x"}',
+    '{"resume_level": 1e309, "resume_lives": 1e309}',
+    '{"resume_level": 99, "resume_lives": 9}',
+    '{"resume_level": -7, "resume_lives": 9}',
+    '{"resume_level": {"a": 1}, "resume_lives": [1]}',
+])
+def test_corrupt_resume_fields_do_not_crash(blob, tmp_path, monkeypatch):
+    """续关字段同样是玩家能手改的，坏了只能当「没有续关」，不能崩。"""
+    path = _isolated_save(tmp_path, monkeypatch)
+    path.write_text(blob, encoding="utf-8")
+    random.seed(15)
+    g = G.Game()
+    assert g.resume is None or 0 <= g.resume["level"] < len(G.LEVELS)
+
+
+def test_focus_lost_auto_pauses(game):
+    """切出窗口要自动暂停，否则回来时基地已经没了。"""
+    game.state = "playing"
+    game.paused = False
+    pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+    game.handle_events()
+    assert game.paused is True
+
+
+def test_focus_lost_does_not_pause_menu(game):
+    """菜单页被切走不该变成暂停（那是两种不同的界面）。"""
+    game.state = "menu"
+    game.paused = False
+    pygame.event.post(pygame.event.Event(pygame.WINDOWFOCUSLOST))
+    game.handle_events()
+    assert game.paused is False
+
+
+def test_fullscreen_toggle_keeps_logical_resolution(game):
+    """F11 切换全屏时内部渲染分辨率必须不变。
+
+    用 SCALED 放大而不是改 set_mode 尺寸：改尺寸会把 HUD 字号和砖块纹理
+    一起拉伸，像素风就糊了。无头环境（dummy 驱动）连 SCALED 都不能带，
+    那里退回普通窗口，尺寸同样得是 WIN_W×WIN_H。
+    """
+    game.toggle_fullscreen()
+    assert game.screen.get_size() == (C.WIN_W, C.WIN_H)
+    game.toggle_fullscreen()
+    assert game.screen.get_size() == (C.WIN_W, C.WIN_H)
+    assert game.fullscreen is False
+
+
+def test_hud_enemy_count_is_not_truncated(game):
+    """剩余敌军超过 12 时必须换成「×N」，不能静默截断。
+
+    历史缺陷：hud.py 写死 min(left, 12) 又不显示数字，第 15 关实际 17 个
+    敌人时 HUD 只画 12 个格子 —— 玩家按这个数判断还剩多少，少报比不报更糟。
+    """
+    game.state = "playing"
+    game.tanks = [game.player]
+    game.bullets = []
+    game.particles = []
+    game.floaters = []
+    game.powerups = []
+
+    def heavy_pixels(left):
+        game.pending_spawns = left
+        game.draw()
+        raw = pygame.image.tostring(game.screen, "RGB")
+        return raw.count(bytes(C.C_HEAVY))
+
+    many = heavy_pixels(17)
+    twelve = heavy_pixels(12)
+    assert many < twelve * 0.6, (
+        "17 个敌人时画出的图标像素数（%d）不该接近 12 个时（%d）——"
+        "说明仍在截断而不是显示 ×17" % (many, twelve))

@@ -116,7 +116,7 @@ except Exception:
 class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, CombatMixin):
     def __init__(self):
         pygame.display.set_caption("坦克大战 Tank Battle")
-        self.screen = pygame.display.set_mode((WIN_W, WIN_H))
+        self.screen = pygame.display.set_mode((WIN_W, WIN_H), self._display_flags())
         try:
             icon_png = resource_path("window_icon.png")
             if os.path.exists(icon_png):
@@ -144,6 +144,7 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.best_level = safe_int(self.save.get("best_level"), hi=len(LEVELS))
         self.total_kills = safe_int(self.save.get("total_kills"))
         self.runs = safe_int(self.save.get("runs"))
+        self.fullscreen = False
         # 自检遥测
         self.pw_picked = 0
         self.pw_dropped = 0
@@ -162,7 +163,10 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         # 渲染专用随机源：draw() 里的噪声不能借全局 random，
         # 否则画面效果会改变全局随机流的抽取次数，连带推偏敌人 AI 决策。
         self._rng_render = random.Random(20260228)
+        # 续关记录要在 reset_game() 之后再读：reset_game() 会把 self.resume
+        # 清成 None（开新局即作废），先读再 reset 等于永远读不到。
         self.reset_game()
+        self.resume = self._read_resume(self.save)
 
     # -- 资源 ---------------------------------------------------------------
 
@@ -172,6 +176,9 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.score = 0
         self.lives = 3
         self.paused = False
+        # 开新局就把续关记录作废：留着会让菜单在"已经从头开始"的情况下
+        # 还提示"按 C 继续"，玩家一按就跳回旧进度，像卡了 bug。
+        self.resume = None
         self._carry_weapon = 0
         self.combo = 0
         self.combo_timer = 0.0
@@ -250,11 +257,26 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
     def handle_events(self):
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
-                self.running = False
+                self.quit_to_desktop()
+            elif e.type == pygame.WINDOWFOCUSLOST:
+                # 切出去就自动暂停：不暂停的话回来时敌人已经推平基地，
+                # 而玩家对此毫无操作机会（属于"没输给操作，输给了窗口管理"）。
+                if self.state == "playing" and not self.paused:
+                    self.paused = True
+                    if getattr(self, "bgm", None) is not None:
+                        self.bgm.set_paused(True)
             elif e.type == pygame.KEYDOWN:
                 k = e.key
                 if k == pygame.K_ESCAPE:
-                    self.running = False
+                    self.quit_to_desktop()
+                elif k == pygame.K_F11:
+                    self.toggle_fullscreen()
+                elif k == pygame.K_c and self.state == "menu" and self.resume:
+                    if not self.resume_game():
+                        return
+                    if getattr(self, "bgm", None) is not None:
+                        self.bgm.stop()
+                        self.bgm.start()
                 elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and self.state in ("menu", "gameover", "victory"):
                     self.reset_game()
                     self.state = "playing"
@@ -271,6 +293,42 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
                     self.paused = not self.paused
                     if getattr(self, "bgm", None) is not None:
                         self.bgm.set_paused(self.paused)
+
+    @staticmethod
+    def _display_flags(fullscreen=False):
+        """选择显示标志：跑测试/无头冒烟时不能带 SCALED。
+
+        SCALED 需要一个真正的渲染后端，SDL dummy 驱动没有，会打
+        `Warning: no fast renderer available` 然后退回软件缩放（甚至失败）。
+        无头环境只需要一块能 blit 的 surface，像素基线也要求分辨率恒定，
+        所以那里一律用普通窗口。
+        """
+        if os.environ.get("SDL_VIDEODRIVER") == "dummy":
+            return 0
+        if fullscreen:
+            return pygame.SCALED | pygame.FULLSCREEN
+        return pygame.SCALED | pygame.RESIZABLE
+
+    def toggle_fullscreen(self):
+        """F11 在窗口 / 全屏之间切换。
+
+        全程用 SCALED：内部渲染分辨率始终是 WIN_W×WIN_H，放大交给 SDL 做整数/
+        线性缩放，所以像素风不会被重新采样成糊的（直接改 set_mode 尺寸会把
+        HUD 字号和砖块纹理一起拉伸）。窗口模式带 RESIZABLE，用户可以自由拉伸。
+        """
+        try:
+            self.fullscreen = not self.fullscreen
+            self.screen = pygame.display.set_mode(
+                (WIN_W, WIN_H), self._display_flags(self.fullscreen))
+        except Exception:
+            # 全屏切换失败（某些虚拟显卡/无头环境）时退回窗口，不要留一个空显示
+            self.fullscreen = False
+            try:
+                self.screen = pygame.display.set_mode(
+                    (WIN_W, WIN_H), self._display_flags(False))
+            except Exception:
+                pass
+        self.bg_cache = self._make_bg()
 
     # -- 更新 ---------------------------------------------------------------
     def update(self, dt):
@@ -587,12 +645,95 @@ class Game(RenderMixin, AIMixin, AutopilotMixin, PhysicsMixin, SpawnMixin, Comba
         self.save_progress()
 
     def save_progress(self):
-        write_save({
+        data = {
             "best": self.best,
             "best_level": self.best_level,
             "total_kills": self.total_kills,
             "runs": self.runs,
-        })
+        }
+        data.update(self._resume_payload())
+        write_save(data)
+
+    # -- 续关 ---------------------------------------------------------------
+    @staticmethod
+    def _read_resume(save=None):
+        """从存档里取出续关字段；数据不合法就当没有续关记录。
+
+        存档是用户能直接编辑的文本，任何一个字段坏掉都不该让人打不开游戏，
+        所以这里逐字段 safe_int 兜底，而不是整块 try/except 吞掉。
+        """
+        s = save or {}
+        lv = safe_int(s.get("resume_level"), default=-1, lo=-1, hi=len(LEVELS) - 1)
+        lives = safe_int(s.get("resume_lives"), default=0, lo=0, hi=9)
+        if lv < 0 or lives < RESUME_MIN_LIVES:
+            return None
+        return {
+            "level": lv,
+            "score": safe_int(s.get("resume_score")),
+            "lives": lives,
+            "weapon": safe_int(s.get("resume_weapon"), hi=MAX_WEAPON),
+            "combo": safe_int(s.get("resume_combo"), hi=9999),
+        }
+
+    def _resume_payload(self):
+        """当前这一刻可续关时返回存档字段，否则返回「清空续关」的字段。
+
+        只在 state == "playing" 且还有命时才写：已结束时续关没有意义
+        （结算界面本来就是从头再来），而命不足 RESUME_MIN_LIVES 续了也是白扣。
+        """
+        clear = {"resume_level": -1, "resume_score": 0, "resume_lives": 0,
+                 "resume_weapon": 0, "resume_combo": 0}
+        if self.state != "playing" or self.lives < RESUME_MIN_LIVES:
+            return clear
+        return {
+            "resume_level": self.level,
+            "resume_score": self.score,
+            "resume_lives": self.lives,
+            "resume_weapon": self.player.weapon if self.player else 0,
+            "resume_combo": getattr(self, "max_combo", 0),
+        }
+
+    def quit_to_desktop(self):
+        """Esc / 关窗口：先把当前进度写进续关字段，再退出。
+
+        旧行为是直接 running = False，玩家中途退出等于把这一局白打掉
+        （实测 5000 分退出后 best 仍是上一次的 7970，进度凭空消失）。
+        """
+        try:
+            # 中途退出也该算进最高纪录：这一局打出来的分是真的，
+            # 只是没打完，不该因为"没死"就不记账。
+            if self.state == "playing":
+                self.best = max(self.best, self.score)
+                self.best_level = max(self.best_level, self.level + 1)
+            self.save_progress()
+        except Exception:
+            pass
+        self.running = False
+
+    def resume_game(self):
+        """从续关点接着打，代价是扣 RESUME_LIFE_COST 条命。"""
+        r = self.resume
+        if not r:
+            return False
+        self.reset_game()
+        self.level = r["level"]
+        self._load_grid(r["level"])
+        self._reset_level_state(r["level"])
+        self._carry_weapon = min(MAX_WEAPON, r["weapon"])
+        self._keep_weapon = self._carry_weapon
+        self.score = r["score"]
+        self.lives = max(1, r["lives"] - RESUME_LIFE_COST)
+        self.max_combo = max(self.max_combo, r["combo"])
+        self.spawn_player()
+        if getattr(self, "bgm", None) is not None:
+            self.bgm.set_level(r["level"])
+        self.state = "playing"
+        self.resume = None
+        self.msg = "第 %d 关 续" % (r["level"] + 1)
+        self.msg_timer = MSG_LEVEL_TIME
+        # 立刻把「已扣命」后的进度写回存档，否则再退一次会按旧的命数再扣一遍
+        self.save_progress()
+        return True
 
     # -- 主循环 -------------------------------------------------------------
     def run(self, smoke_frames=0):

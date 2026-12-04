@@ -85,11 +85,19 @@ class HudMixin:
             1 for t in self.tanks if t.alive and t.kind != "player")
         line("剩余敌军", self.f_xs, C_DIM, 15)
         rows_used = 1
-        for i in range(min(left, 12)):
-            gx = x + (i % 6) * 20
-            gy = y + (i // 6) * 13
-            pygame.draw.rect(s, C_HEAVY, (gx, gy, 12, 9))
-            rows_used = max(rows_used, i // 6 + 1)
+        # 图标最多排 12 个（2 行 × 6 列，约 26px 高）；超过就换成 ×N 文本。
+        # 旧版写死 min(left, 12) 又不给数字，第 15 关实际 17 个敌人时
+        # HUD 会少报 5 个 —— 玩家按这个数判断"还剩多少"，少报比不报更糟。
+        if left <= 12:
+            for i in range(left):
+                gx = x + (i % 6) * 20
+                gy = y + (i // 6) * 13
+                pygame.draw.rect(s, C_HEAVY, (gx, gy, 12, 9))
+                rows_used = max(rows_used, i // 6 + 1)
+        else:
+            pygame.draw.rect(s, C_HEAVY, (x, y, 12, 9))
+            s.blit(self.f_xs.render("× %d" % left, True, C_HEAVY), (x + 16, y - 2))
+            rows_used = 1
         y += rows_used * 13 + 6
 
         # 底部操作提示：从 HUD 底边往上排，避免和中部的统计区重叠
@@ -153,11 +161,19 @@ class HudMixin:
             center("坦 克 大 战", self.f_hi, C_ACCENT, PAD + 90)
             center("TANK  BATTLE", self.f_sm, C_DIM, PAD + 128)
             center("按 Enter 开始", self.f_md, C_TEXT, PAD + 210)
-            center("方向键移动 · 空格开火 · 守住基地", self.f_xs, C_DIM, PAD + 250)
-            center("基地被毁或生命耗尽即失败", self.f_xs, C_DIM, PAD + 270)
+            # 有续关记录时才提示，且把代价写清楚：玩家要先知道会扣命才按
+            if getattr(self, "resume", None):
+                r = self.resume
+                center("按 C 从第 %d 关继续（%d 分，扣 %d 条命）"
+                       % (r["level"] + 1, r["score"], RESUME_LIFE_COST),
+                       self.f_sm, (255, 220, 120), PAD + 240)
+            center("方向键移动 · 空格开火 · 守住基地", self.f_xs, C_DIM, PAD + 268)
+            center("基地被毁或生命耗尽即失败", self.f_xs, C_DIM, PAD + 286)
+            center("F11 全屏 · Esc 退出（进度自动记住）", self.f_xs, C_DIM, PAD + 304)
         elif self.paused:
             center("暂 停", self.f_hi, C_TEXT, PAD + 160)
             center("按 P 继续", self.f_sm, C_DIM, PAD + 210)
+            center("F11 全屏 · Esc 退出（进度自动记住）", self.f_xs, C_DIM, PAD + 240)
         elif self.state == "levelclear":
             center("第 %d 关 通过" % (self.level + 1), self.f_hi, C_ACCENT, PAD + 150)
             if self.level + 1 >= len(LEVELS):
