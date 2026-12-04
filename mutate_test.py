@@ -305,6 +305,11 @@ MUTATIONS = [
      "            self.screen = pygame.display.set_mode(\n                (WIN_W, WIN_H), self._display_flags(self.fullscreen))",
      "            self.screen = pygame.display.set_mode(\n                (WIN_W * 2, WIN_H * 2), self._display_flags(self.fullscreen))",
      "fullscreen_toggle_keeps_logical_resolution"),
+    ("窗口标志漏掉 SCALED（拉大窗口时像素画被重排而不是缩放）",
+     "tank.py",
+     "        return pygame.SCALED | pygame.RESIZABLE",
+     "        return pygame.RESIZABLE",
+     "display_flags_use_scaled"),
 ]
 
 

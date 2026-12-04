@@ -2375,6 +2375,28 @@ def test_fullscreen_toggle_keeps_logical_resolution(game):
     assert game.fullscreen is False
 
 
+def test_display_flags_use_scaled_and_drop_it_on_dummy(monkeypatch):
+    """窗口标志必须带 SCALED；dummy 驱动下必须不带。
+
+    这条测的是 `_display_flags()` 本身而不是 screen 的实际 flags ——
+    dummy 驱动拿不到真渲染后端，set_mode 会把 SCALED 去掉，所以从
+    screen.get_flags() 反查永远是 False，测不出「有没有传 SCALED」。
+    历史教训：这条变异第一版改在 `_display_flags()` 的 dummy 分支上，
+    测试跑在 dummy 下根本看不见，等于没改。
+    """
+    monkeypatch.delenv("SDL_VIDEODRIVER", raising=False)
+    win = G.Game._display_flags(False)
+    full = G.Game._display_flags(True)
+    assert win & pygame.SCALED, "窗口模式必须带 SCALED，否则拉大窗口会把像素画糊"
+    assert win & pygame.RESIZABLE, "窗口模式必须可拉伸"
+    assert not (win & pygame.FULLSCREEN)
+    assert full & pygame.SCALED and full & pygame.FULLSCREEN
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    assert G.Game._display_flags(False) == 0, (
+        "dummy 驱动没有渲染后端，带 SCALED 会退回软件缩放，基线像素哈希会随机漂移")
+
+
 def test_hud_enemy_count_is_not_truncated(game):
     """剩余敌军超过 12 时必须换成「×N」，不能静默截断。
 
